@@ -1,0 +1,1183 @@
+﻿import os
+from math import sqrt
+import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
+from matplotlib.patches import Rectangle
+import streamlit as st
+
+import ml_engine as eng
+
+st.set_page_config(
+    page_title="Heart Disease ML · Spatial Analytics Lab",
+    page_icon="🫀",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# ---------------------------------------------------------------------------
+# SPATIAL UI DESIGN SYSTEM (Translucent Glass, Hairline Luminance, Depth)
+# ---------------------------------------------------------------------------
+SPATIAL_CSS = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+
+:root {
+    --bg-canvas: radial-gradient(circle at 12% 10%, #E7F0F9 0%, #EEF2F7 42%, #E5EBF3 100%);
+    --glass-surface: rgba(255, 255, 255, 0.72);
+    --glass-elevated: rgba(255, 255, 255, 0.86);
+    --glass-border: rgba(255, 255, 255, 0.85);
+    --glass-stroke: rgba(15, 23, 42, 0.08);
+    --text-primary: #0F172A;
+    --text-secondary: #475569;
+    --accent-blue: #0A84FF;
+    --accent-teal: #14B8A6;
+    --accent-coral: #EF4444;
+    --shadow-spatial: 0 18px 42px -14px rgba(15, 23, 42, 0.10), 0 2px 8px -2px rgba(15, 23, 42, 0.04);
+}
+
+html, body, [data-testid="stAppViewContainer"] {
+    background: var(--bg-canvas) !important;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
+    color: var(--text-primary);
+}
+
+[data-testid="stHeader"] {
+    background: rgba(238, 242, 247, 0.55) !important;
+    backdrop-filter: blur(18px) !important;
+    -webkit-backdrop-filter: blur(18px) !important;
+}
+
+/* Spatial Frosted Sidebar */
+[data-testid="stSidebar"] {
+    background: rgba(255, 255, 255, 0.64) !important;
+    backdrop-filter: blur(26px) saturate(160%) !important;
+    -webkit-backdrop-filter: blur(26px) saturate(160%) !important;
+    border-right: 1px solid rgba(255, 255, 255, 0.9) !important;
+    box-shadow: 8px 0 32px -12px rgba(15, 23, 42, 0.08) !important;
+}
+
+/* Spatial Glass Card */
+.spatial-card {
+    background: var(--glass-surface);
+    backdrop-filter: blur(22px) saturate(150%);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    border: 1px solid var(--glass-border);
+    outline: 1px solid var(--glass-stroke);
+    border-radius: 22px;
+    padding: 1.25rem 1.45rem;
+    margin-bottom: 1rem;
+    box-shadow: var(--shadow-spatial);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.spatial-hero {
+    background: linear-gradient(135deg, rgba(255,255,255,0.86) 0%, rgba(240,247,255,0.74) 100%);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    outline: 1px solid rgba(10, 132, 255, 0.14);
+    border-radius: 26px;
+    padding: 1.4rem 1.75rem;
+    margin-bottom: 1.15rem;
+    box-shadow: 0 22px 48px -16px rgba(10, 132, 255, 0.14);
+}
+
+.spatial-pill {
+    display: inline-block;
+    padding: 0.28rem 0.78rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    background: rgba(10, 132, 255, 0.11);
+    color: #0066CC;
+    border: 1px solid rgba(10, 132, 255, 0.22);
+    margin-right: 0.4rem;
+}
+
+.spatial-pill-green {
+    background: rgba(20, 184, 166, 0.12);
+    color: #0F766E;
+    border: 1px solid rgba(20, 184, 166, 0.25);
+}
+
+.spatial-title {
+    font-size: 1.55rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #0F172A;
+    margin: 0.35rem 0 0.2rem 0;
+}
+
+.spatial-sub {
+    font-size: 0.92rem;
+    color: #475569;
+    margin: 0;
+}
+
+/* Spatial Metric Tiles */
+div[data-testid="stMetric"] {
+    background: rgba(255, 255, 255, 0.76) !important;
+    backdrop-filter: blur(18px) !important;
+    border: 1px solid rgba(255, 255, 255, 0.92) !important;
+    outline: 1px solid rgba(15, 23, 42, 0.06) !important;
+    border-radius: 18px !important;
+    padding: 0.85rem 1rem !important;
+    box-shadow: 0 10px 26px -12px rgba(15, 23, 42, 0.10) !important;
+}
+
+/* Spatial Floating Pill Tabs */
+div[data-baseweb="tab-list"] {
+    background: rgba(255, 255, 255, 0.62) !important;
+    backdrop-filter: blur(18px) !important;
+    border: 1px solid rgba(255, 255, 255, 0.9) !important;
+    outline: 1px solid rgba(15, 23, 42, 0.07) !important;
+    border-radius: 999px !important;
+    padding: 0.32rem !important;
+    gap: 0.35rem !important;
+    box-shadow: 0 10px 28px -12px rgba(15, 23, 42, 0.09) !important;
+}
+
+button[data-baseweb="tab"] {
+    border-radius: 999px !important;
+    padding: 0.45rem 1.1rem !important;
+    font-weight: 600 !important;
+    font-size: 0.86rem !important;
+    color: #334155 !important;
+    border: none !important;
+    transition: all 0.18s ease !important;
+}
+
+button[data-baseweb="tab"][aria-selected="true"] {
+    background: #FFFFFF !important;
+    color: #0066CC !important;
+    box-shadow: 0 4px 14px rgba(10, 132, 255, 0.18) !important;
+}
+
+div[data-baseweb="tab-highlight"], div[data-baseweb="tab-border"] {
+    display: none !important;
+}
+
+/* Code & Path Block */
+.path-box {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.82rem;
+    background: rgba(15, 23, 42, 0.04);
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 14px;
+    padding: 0.75rem 1rem;
+    color: #0F172A;
+    margin-bottom: 0.5rem;
+}
+
+[data-testid="stMetric"] *,
+[data-testid="stMetricLabel"] p,
+[data-testid="stMetricValue"] div,
+[data-testid="stWidgetLabel"] p,
+[data-testid="stMarkdownContainer"] p,
+[data-testid="stSidebar"] label,
+[data-testid="stSidebar"] p,
+[data-testid="stSidebar"] span {
+    color: #0F172A !important;
+}
+div[data-baseweb="tab-list"] {
+    background: rgba(255, 255, 255, 0.78) !important;
+    border: 1px solid rgba(15, 23, 42, 0.12) !important;
+}
+button[data-baseweb="tab"] p,
+button[data-baseweb="tab"] span {
+    color: #334155 !important;
+}
+button[data-baseweb="tab"][aria-selected="true"] {
+    background: #FFFFFF !important;
+    box-shadow: 0 4px 14px rgba(10, 132, 255, 0.22) !important;
+}
+button[data-baseweb="tab"][aria-selected="true"] p,
+button[data-baseweb="tab"][aria-selected="true"] span {
+    color: #0066CC !important;
+}
+div[data-baseweb="select"] > div,
+div[data-baseweb="input"] > div,
+div[data-baseweb="base-input"] {
+    background-color: rgba(255, 255, 255, 0.88) !important;
+    color: #0F172A !important;
+    border: 1px solid rgba(15, 23, 42, 0.14) !important;
+    border-radius: 14px !important;
+}
+div[data-baseweb="select"] span,
+div[data-baseweb="select"] div,
+input {
+    color: #0F172A !important;
+}
+</style>
+
+"""
+st.markdown(SPATIAL_CSS, unsafe_allow_html=True)
+
+plt.rcParams.update({
+    "figure.facecolor": "#F8FAFC",
+    "axes.facecolor": "#FFFFFF",
+    "axes.edgecolor": "#CBD5E1",
+    "axes.labelcolor": "#1E293B",
+    "xtick.color": "#334155",
+    "ytick.color": "#334155",
+    "font.sans-serif": "DejaVu Sans",
+    "font.size": 9.5
+})
+
+
+@st.cache_resource(show_spinner="Initializing 100% Pure-Python ML Engine...")
+def get_pipeline_state():
+    return eng.run_full_pipeline("data/processed.cleveland.data")
+
+
+def render_spatial_card(title, subtitle, tag=None):
+    tag_html = f'<span class="spatial-pill">{tag}</span>' if tag else ""
+    html = (
+        f'<div class="spatial-card">{tag_html}'
+        f'<div style="font-size:1.1rem;font-weight:700;color:#0F172A;margin-top:0.2rem;">{title}</div>'
+        f'<div style="font-size:0.88rem;color:#475569;margin-top:0.2rem;">{subtitle}</div>'
+        f'</div>'
+    )
+    st.markdown(html, unsafe_allow_html=True)
+
+
+def blend_hex(c1, c2, frac):
+    r1, g1, b1 = int(c1[1:3], 16), int(c1[3:5], 16), int(c1[5:7], 16)
+    r2, g2, b2 = int(c2[1:3], 16), int(c2[3:5], 16), int(c2[5:7], 16)
+    return "#{:02X}{:02X}{:02X}".format(
+        round(r1 + (r2 - r1) * frac),
+        round(g1 + (g2 - g1) * frac),
+        round(b1 + (b2 - b1) * frac)
+    )
+
+
+state = get_pipeline_state()
+
+# ---------------------------------------------------------------------------
+# SIDEBAR: SPATIAL NAVIGATION
+# ---------------------------------------------------------------------------
+with st.sidebar:
+    st.markdown(
+        """
+        <div style="padding:0.4rem 0 0.8rem 0;">
+            <span class="spatial-pill">ZERO-SKLEARN · PURE PYTHON</span>
+            <div style="font-size:1.25rem;font-weight:700;color:#0F172A;margin-top:0.45rem;">
+                🫀 Heart Disease ML
+            </div>
+            <div style="font-size:0.82rem;color:#475569;">
+                Pure-Python ML ? Spatial Lab
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    workspace_mode = st.radio(
+        "Workspace View",
+        ["📅 Milestone Timeline Explorer", "🩺 Live Clinical Risk Simulator"],
+        index=0
+    )
+
+    st.markdown("---")
+    if workspace_mode == "📅 Milestone Timeline Explorer":
+        date_options = [f"{item['date']}  ({item['phase'].split('·')[0].strip()})" for item in eng.DATE_CATALOG]
+        selected_idx = st.selectbox(
+            "Select Pipeline Milestone Date",
+            range(len(date_options)),
+            format_func=lambda i: date_options[i]
+        )
+        selected_entry = eng.DATE_CATALOG[selected_idx]
+
+        st.markdown(
+            f"""
+            <div class="spatial-card" style="padding:0.95rem 1.05rem;">
+                <div style="font-size:0.74rem;font-weight:700;color:#0066CC;text-transform:uppercase;">
+                    {selected_entry['phase']}
+                </div>
+                <div style="font-size:0.82rem;color:#334155;margin-top:0.45rem;line-height:1.45;">
+                    • {selected_entry['tasks'][0]}<br>
+                    • {selected_entry['tasks'][1]}<br>
+                    • {selected_entry['tasks'][2]}
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+    st.markdown(
+        """
+        <div style="font-size:0.78rem;color:#64748B;line-height:1.5;">
+            <b>Constraints Honored:</b><br>
+            ✓ No Pandas / Scikit-Learn / Seaborn<br>
+            ✓ Manual Math, Stats, Trees & Boosting<br>
+            ✓ Full End-to-End Pipeline Interactive
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+# ---------------------------------------------------------------------------
+# HERO BANNER
+# ---------------------------------------------------------------------------
+st.markdown(
+    """
+    <div class="spatial-hero">
+        <span class="spatial-pill">HEART DISEASE ML LAB</span>
+        <span class="spatial-pill spatial-pill-green">END-TO-END FROM-SCRATCH PIPELINE</span>
+        <div class="spatial-title">Heart Disease Prediction — From-Scratch Machine Learning Lab</div>
+        <p class="spatial-sub">
+            Interactive spatial showcase of every data ingestion, statistical test, custom Matplotlib visualization,
+            and from-scratch classifier (Logistic Regression, Decision Tree, Random Forest & XGBoost) built without external ML libraries.
+        </p>
+    </div>
+    """,
+    unsafe_allow_html=True
+)
+
+# ---------------------------------------------------------------------------
+# MODE 1: DATE-WISE 33 TASKS EXPLORER
+# ---------------------------------------------------------------------------
+if workspace_mode == "📅 Milestone Timeline Explorer":
+    entry = eng.DATE_CATALOG[selected_idx]
+    st.markdown(
+        f"### 📅 {entry['date']} — {entry['phase']}"
+    )
+    tab1, tab2, tab3 = st.tabs(entry["tasks"])
+
+    # =======================================================================
+    # DATE 1: 24 AUG 2026
+    # =======================================================================
+    if entry["date"] == "24 Aug 2026":
+        with tab1:
+            render_spatial_card(
+                "Manual CSV Loader, Delimiter Parser, Pagination & Sorting",
+                "Parsed data/processed.cleveland.data line-by-line without Pandas, converting '?' to None and multi-class target (1-4) into binary diagnosis."
+            )
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Total Patient Rows", len(state["raw_rows"]))
+            c2.metric("Clinical Features", len(eng.COLUMN_NAMES) - 1)
+            c3.metric("Healthy (0)", sum(1 for r in state["raw_rows"] if r["target"] == 0))
+            c4.metric("Heart Disease (1)", sum(1 for r in state["raw_rows"] if r["target"] == 1))
+
+            ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([2, 1, 1, 1])
+            sort_col = ctrl1.selectbox("Sort Dataset By Column", ["None"] + eng.COLUMN_NAMES, index=1)
+            sort_desc = ctrl2.toggle("Descending Order", value=False)
+            page_sz = ctrl3.selectbox("Rows Per Page", [10, 15, 25, 50], index=0)
+            max_pg = (len(state["raw_rows"]) + page_sz - 1) // page_sz
+            page_no = ctrl4.number_input("Page", min_value=1, max_value=max_pg, value=1)
+
+            page_rows, total_r = eng.get_sorted_paginated_rows(
+                state["raw_rows"],
+                page=int(page_no),
+                page_size=int(page_sz),
+                sort_by=None if sort_col == "None" else sort_col,
+                reverse=sort_desc
+            )
+            st.caption(f"Showing page {page_no} of {max_pg} ({total_r} total records)")
+            st.dataframe(page_rows, use_container_width=True, hide_index=True)
+
+        with tab2:
+            render_spatial_card(
+                "Manual Summary Statistics (Mean, Median, Mode, Min, Max, Sample Std)",
+                "Computed purely via custom loops and sorting without NumPy/Pandas statistical helpers."
+            )
+            stats_table = []
+            for feat in eng.NUMERIC_FEATURES:
+                vals = eng.get_column_values(state["raw_rows"], feat)
+                stats_table.append({
+                    "Feature": feat,
+                    "Count": len(vals),
+                    "Mean": round(eng.calc_mean(vals), 2),
+                    "Median": round(eng.calc_median(vals), 2),
+                    "Mode": round(eng.calc_mode(vals), 2),
+                    "Min": round(eng.calc_min(vals), 2),
+                    "Max": round(eng.calc_max(vals), 2),
+                    "Sample Std": round(eng.calc_std(vals), 2)
+                })
+            st.dataframe(stats_table, use_container_width=True, hide_index=True)
+
+        with tab3:
+            render_spatial_card(
+                "Manual Missing Value Detection & Imputation Justification",
+                "Detected missing entries ('?') via explicit iteration and compared Mean vs Median vs Mode imputation across discrete clinical columns."
+            )
+            miss_rows = []
+            for col in eng.COLUMN_NAMES:
+                mc = sum(1 for r in state["raw_rows"] if r[col] is None)
+                if mc > 0:
+                    vals = eng.get_column_values(state["raw_rows"], col)
+                    miss_rows.append({
+                        "Column": col,
+                        "Missing Count": mc,
+                        "Missing %": f"{mc / len(state['raw_rows']) * 100:.2f}%",
+                        "Mean (Fractional)": round(eng.calc_mean(vals), 4),
+                        "Median (Discrete)": eng.calc_median(vals),
+                        "Mode (Discrete)": eng.calc_mode(vals),
+                        "Chosen Strategy": "Median (0.0)" if col == "ca" else "Mode (3.0)"
+                    })
+            st.dataframe(miss_rows, use_container_width=True, hide_index=True)
+            st.info(
+                "**Imputation Report:** `ca` represents discrete major vessels (0–3) and `thal` represents discrete defect categories (3, 6, 7). "
+                "Mean imputation produces invalid fractional codes (`0.6722` and `4.7342`). Median (`0.0`) for `ca` and Mode (`3.0`) for `thal` preserve valid clinical states with 0 remaining missing values."
+            )
+
+    # =======================================================================
+    # DATE 2: 25 AUG 2026
+    # =======================================================================
+    elif entry["date"] == "25 Aug 2026":
+        with tab1:
+            render_spatial_card(
+                "Custom Row-by-Row Duplicate Detection & Removal",
+                "Verified exact dictionary equality across all 14 attributes without DataFrame.drop_duplicates()."
+            )
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Rows Before Check", len(state["clean_rows"]))
+            c2.metric("Unique Rows Retained", len(state["unique_rows"]))
+            c3.metric("Duplicates Removed", len(state["clean_rows"]) - len(state["unique_rows"]))
+
+            st.markdown("**Synthetic Verification Test (2 identical records + 1 distinct record):**")
+            test_dup = [
+                {"age": 52.0, "sex": 1.0, "target": 0},
+                {"age": 52.0, "sex": 1.0, "target": 0},
+                {"age": 60.0, "sex": 0.0, "target": 1}
+            ]
+            deduped = eng.remove_duplicate_rows(test_dup)
+            st.write(f"Input rows: `{len(test_dup)}` → Output unique rows: `{len(deduped)}`")
+            st.dataframe(deduped, use_container_width=True, hide_index=True)
+
+        with tab2:
+            render_spatial_card(
+                "Raw Matplotlib Numerical Distributions & Diagnosis Comparison",
+                "Manual bin-edge computation and frequency counting with Mean & Median callout annotations."
+            )
+            bin_cnt = st.slider("Number of Manual Histogram Bins", 6, 18, 10)
+            fig, axes = plt.subplots(2, 3, figsize=(14, 7.8))
+            colors = ["#0A84FF", "#F97316", "#14B8A6", "#8B5CF6", "#EF4444"]
+            for idx, feat in enumerate(eng.NUMERIC_FEATURES):
+                ax = axes[idx // 3][idx % 3]
+                vals = eng.get_column_values(state["unique_rows"], feat)
+                lo, hi = eng.calc_min(vals), eng.calc_max(vals)
+                bw = (hi - lo) / bin_cnt if hi > lo else 1.0
+                edges = [lo + i * bw for i in range(bin_cnt + 1)]
+                freqs = [0] * bin_cnt
+                for v in vals:
+                    b = min(int((v - lo) / bw), bin_cnt - 1)
+                    freqs[b] += 1
+                centers = [(edges[i] + edges[i + 1]) / 2 for i in range(bin_cnt)]
+                ax.bar(centers, freqs, width=bw * 0.82, color=colors[idx], edgecolor="#1E293B", linewidth=0.5)
+                ax.axvline(eng.calc_mean(vals), color="#DC2626", linestyle="--", linewidth=1.6, label="Mean")
+                ax.axvline(eng.calc_median(vals), color="#1D4ED8", linestyle=":", linewidth=1.8, label="Median")
+                ax.set_title(feat.upper(), fontweight="bold")
+                ax.set_ylabel("Patients")
+                ax.grid(axis="y", color="#E2E8F0", linewidth=0.6)
+                ax.legend(frameon=False, fontsize=8)
+            axes[1][2].axis("off")
+            fig.tight_layout()
+            st.pyplot(fig)
+
+        with tab3:
+            render_spatial_card(
+                "Manual Categorical Mapping with Dynamic Unseen Category Handling",
+                "Maps clinical codes into zero-indexed integers and safely routes unseen future values to -1 while logging anomalies."
+            )
+            test_val = st.number_input("Test Unseen Chest Pain ('cp') Code", value=9.0, step=1.0)
+            probe_row = state["unique_rows"][0].copy()
+            probe_row["cp"] = float(test_val)
+            enc_probe, unseen_log = eng.encode_categorical_columns([probe_row], eng.CATEGORY_MAPS)
+            st.write(f"Encoded `cp={test_val}` → **`{enc_probe[0]['cp']}`** | Unseen Log: `{unseen_log}`")
+            st.dataframe(state["encoded_rows"][:10], use_container_width=True, hide_index=True)
+
+    # =======================================================================
+    # DATE 3: 26 AUG 2026
+    # =======================================================================
+    elif entry["date"] == "26 Aug 2026":
+        with tab1:
+            render_spatial_card(
+                "Domain-Driven 'risk_factor' Feature Engineering (chol & thalach)",
+                "Combines normalized cholesterol-to-heart-rate ratio (25%), physiological interaction term (25%), and weighted percentile rank (50%)."
+            )
+            r0 = [r["risk_factor"] for r in state["featured_rows"] if r["target"] == 0]
+            r1 = [r["risk_factor"] for r in state["featured_rows"] if r["target"] == 1]
+            c1, c2 = st.columns(2)
+            c1.metric("No Disease Mean Risk Factor", f"{eng.calc_mean(r0):.2f}", f"Median: {eng.calc_median(r0):.2f}")
+            c2.metric("Heart Disease Mean Risk Factor", f"{eng.calc_mean(r1):.2f}", f"Median: {eng.calc_median(r1):.2f}")
+
+            rf_fig, rf_ax = plt.subplots(figsize=(9, 3.8))
+            rf_ax.hist(r0, bins=14, alpha=0.65, color="#0A84FF", label="No Disease (0)")
+            rf_ax.hist(r1, bins=14, alpha=0.65, color="#EF4444", label="Heart Disease (1)")
+            rf_ax.set_title("Engineered 'risk_factor' Separation by Diagnosis")
+            rf_ax.set_xlabel("Composite Risk Factor Score (0–100)")
+            rf_ax.set_ylabel("Patient Count")
+            rf_ax.legend(frameon=False)
+            rf_ax.grid(axis="y", color="#E2E8F0")
+            rf_fig.tight_layout()
+            st.pyplot(rf_fig)
+
+        with tab2:
+            render_spatial_card(
+                "Dynamic One-Hot Encoding (Auto-Adapts to Unseen Future Categories)",
+                "Expands multi-class categorical columns (cp, restecg, slope, thal) and backfills new columns with 0 if an unseen category arrives."
+            )
+            sample_a = state["featured_rows"][0].copy()
+            sample_b = state["featured_rows"][1].copy()
+            sample_b["cp"] = 9.0
+            oh_demo, _, created_demo = eng.transform_one_hot([sample_a, sample_b], state["known_cats"])
+            st.success(f"Dynamic Unseen Category Test: Created new column `{created_demo}` on the fly and backfilled prior rows with `0`.")
+            st.dataframe(state["onehot_rows"][:8], use_container_width=True, hide_index=True)
+
+        with tab3:
+            render_spatial_card(
+                "Manual Normalization & Standardization (Z-Score vs Min-Max vs Robust)",
+                "Compares scaling sensitivity on skewed clinical variables (`chol`, `oldpeak`). Robust scaling uses Median & IQR."
+            )
+            scaler_choice = st.selectbox("Inspect Scaled Dataset", ["Robust Scaling (Median / IQR)", "Z-Score Standardization", "Min-Max Normalization"])
+            chosen_rows = (
+                state["robust_rows"] if "Robust" in scaler_choice
+                else (state["zscore_rows"] if "Z-Score" in scaler_choice else state["minmax_rows"])
+            )
+            comp_rows = []
+            for f in eng.SCALE_FEATURES:
+                raw_v = eng.get_column_values(state["onehot_rows"], f)
+                z_v = eng.get_column_values(state["zscore_rows"], f)
+                mm_v = eng.get_column_values(state["minmax_rows"], f)
+                rb_v = eng.get_column_values(state["robust_rows"], f)
+                comp_rows.append({
+                    "Feature": f,
+                    "Raw Range": f"{eng.calc_min(raw_v):.1f} .. {eng.calc_max(raw_v):.1f}",
+                    "Z-Score Range": f"{eng.calc_min(z_v):.2f} .. {eng.calc_max(z_v):.2f}",
+                    "Min-Max Range": f"{eng.calc_min(mm_v):.2f} .. {eng.calc_max(mm_v):.2f}",
+                    "Robust Range": f"{eng.calc_min(rb_v):.2f} .. {eng.calc_max(rb_v):.2f}"
+                })
+            st.dataframe(comp_rows, use_container_width=True, hide_index=True)
+            st.dataframe(chosen_rows[:8], use_container_width=True, hide_index=True)
+
+    # =======================================================================
+    # DATE 4: 27 AUG 2026
+    # =======================================================================
+    elif entry["date"] == "27 Aug 2026":
+        with tab1:
+            render_spatial_card(
+                "Manual Quartiles, IQR Fences & Raw Rectangle Boxplots",
+                "Drawn strictly using Matplotlib Rectangle patches and line primitives without plt.boxplot()."
+            )
+            bp_fig, bp_axes = plt.subplots(1, 5, figsize=(15, 4.2))
+            for idx, feat in enumerate(eng.NUMERIC_FEATURES):
+                vals = eng.get_column_values(state["unique_rows"], feat)
+                q1, med, q3 = eng.calc_quartile(vals, 25), eng.calc_median(vals), eng.calc_quartile(vals, 75)
+                iqr = q3 - q1
+                lf, uf = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+                non_out = [v for v in vals if lf <= v <= uf]
+                outs = [v for v in vals if v < lf or v > uf]
+                lw, uw = eng.calc_min(non_out), eng.calc_max(non_out)
+                ax = bp_axes[idx]
+                ax.add_patch(Rectangle((0.7, q1), 0.6, q3 - q1, facecolor="#7DD3FC", edgecolor="#0369A1", linewidth=1.4))
+                ax.plot([0.7, 1.3], [med, med], color="#DC2626", linewidth=2)
+                ax.plot([1.0, 1.0], [lw, q1], color="#0369A1", linewidth=1.3)
+                ax.plot([1.0, 1.0], [q3, uw], color="#0369A1", linewidth=1.3)
+                ax.plot([0.85, 1.15], [lw, lw], color="#0369A1", linewidth=1.3)
+                ax.plot([0.85, 1.15], [uw, uw], color="#0369A1", linewidth=1.3)
+                if outs:
+                    ax.scatter([1.0] * len(outs), outs, color="#EF4444", s=28, zorder=4)
+                ax.set_xlim(0.5, 1.5)
+                ax.set_xticks([])
+                ax.set_title(f"{feat}\n({len(outs)} outliers)", fontsize=9.5, fontweight="bold")
+                ax.grid(axis="y", color="#E2E8F0")
+            bp_fig.tight_layout()
+            st.pyplot(bp_fig)
+
+        with tab2:
+            render_spatial_card(
+                "Custom Manual Histograms with Percentage & Relative Density",
+                "Manual bin intervals with peak percentage callouts across clinical features and engineered risk_factor."
+            )
+            sel_h_feat = st.selectbox("Select Feature for Detailed Manual Histogram", ["age", "trestbps", "chol", "thalach", "oldpeak", "risk_factor"])
+            h_vals = eng.get_column_values(state["featured_rows"], sel_h_feat)
+            n_b = st.slider("Bin Resolution", 8, 16, 12)
+            lo, hi = eng.calc_min(h_vals), eng.calc_max(h_vals)
+            bw = (hi - lo) / n_b
+            edges = [lo + i * bw for i in range(n_b + 1)]
+            freqs = [0] * n_b
+            for v in h_vals:
+                freqs[min(int((v - lo) / bw), n_b - 1)] += 1
+            pcts = [f / len(h_vals) * 100 for f in freqs]
+            hf, ha = plt.subplots(figsize=(9.5, 3.8))
+            ha.bar(edges[:-1], pcts, width=bw, align="edge", color="#0A84FF", edgecolor="#FFFFFF")
+            ha.set_title(f"Manual Percentage Histogram: {sel_h_feat}")
+            ha.set_xlabel("Clinical Value Range")
+            ha.set_ylabel("Patients in Bin (%)")
+            ha.grid(axis="y", color="#E2E8F0")
+            hf.tight_layout()
+            st.pyplot(hf)
+
+        with tab3:
+            render_spatial_card(
+                "Manual CSV Serialization & Storage Efficiency",
+                "Strips trailing decimal zeros and writes UTF-8 CSV directly via Python file streams without DataFrame overhead."
+            )
+            csv_p = "data/processed_heart_27aug.csv"
+            if os.path.exists(csv_p):
+                sz = os.path.getsize(csv_p)
+                st.metric("Exported File Size (data/processed_heart_27aug.csv)", f"{sz:,} bytes", "303 rows × 23 columns")
+                with open(csv_p, "r", encoding="utf-8") as f:
+                    preview = [f.readline().strip() for _ in range(6)]
+                st.code("\n".join(preview), language="csv")
+
+    # =======================================================================
+    # DATE 5: 22 OCT 2026
+    # =======================================================================
+    elif entry["date"] == "22 Oct 2026":
+        with tab1:
+            render_spatial_card(
+                "Dynamic Correlated Pair Selection & OLS Trendline Scatter Plots",
+                "Computes Pearson correlation coefficients manually and plots pairs exceeding |r| >= threshold with ordinary least squares regression lines."
+            )
+            r_thresh = st.slider("Correlation Threshold |r|", 0.15, 0.50, 0.25, 0.05)
+            c_feats = ["age", "trestbps", "chol", "thalach", "oldpeak", "risk_factor"]
+            pairs = []
+            for i in range(len(c_feats)):
+                for j in range(i + 1, len(c_feats)):
+                    xv = eng.get_column_values(state["featured_rows"], c_feats[i])
+                    yv = eng.get_column_values(state["featured_rows"], c_feats[j])
+                    r = eng.calc_pearson_corr(xv, yv)
+                    if abs(r) >= r_thresh:
+                        pairs.append((c_feats[i], c_feats[j], r))
+            pairs.sort(key=lambda x: abs(x[2]), reverse=True)
+            if not pairs:
+                st.warning("No pairs exceed the selected threshold.")
+            else:
+                cols_n = 2
+                rows_n = (len(pairs) + 1) // 2
+                pf, pax = plt.subplots(rows_n, cols_n, figsize=(12, 3.8 * rows_n), squeeze=False)
+                for idx, (xf, yf, r_val) in enumerate(pairs):
+                    ax = pax[idx // 2][idx % 2]
+                    xv = eng.get_column_values(state["featured_rows"], xf)
+                    yv = eng.get_column_values(state["featured_rows"], yf)
+                    slp, icp = eng.calc_ols_line(xv, yv)
+                    x0, x1 = eng.calc_min(xv), eng.calc_max(xv)
+                    ax.scatter(xv, yv, color="#0A84FF", alpha=0.55, s=18)
+                    ax.plot([x0, x1], [slp * x0 + icp, slp * x1 + icp], color="#EF4444", linewidth=2)
+                    ax.set_title(f"{xf} vs {yf} (r = {r_val:.2f})", fontweight="bold")
+                    ax.grid(color="#E2E8F0", linewidth=0.6)
+                for k in range(len(pairs), rows_n * cols_n):
+                    pax[k // 2][k % 2].axis("off")
+                pf.tight_layout()
+                st.pyplot(pf)
+
+        with tab2:
+            render_spatial_card(
+                "Manual Missing-Value Grid Heatmap (Raw Patch Matrix)",
+                "Visualizes the exact raw rows containing '?' missing values with +/-2 surrounding context rows."
+            )
+            miss_idx = [i for i, r in enumerate(state["raw_rows"]) if any(r[c] is None for c in eng.COLUMN_NAMES)]
+            ctx_idx = sorted({j for i in miss_idx for j in range(max(0, i - 2), min(len(state["raw_rows"]), i + 3))})
+            col_miss = {c: sum(1 for r in state["raw_rows"] if r[c] is None) for c in eng.COLUMN_NAMES}
+
+            hf, ha = plt.subplots(figsize=(13, max(4.5, len(ctx_idx) * 0.3)))
+            for ri, src_i in enumerate(ctx_idx):
+                for ci, col in enumerate(eng.COLUMN_NAMES):
+                    if state["raw_rows"][src_i][col] is None:
+                        fc = "#EF4444"
+                    elif col_miss[col] > 0:
+                        fc = "#F59E0B"
+                    else:
+                        fc = "#E2E8F0"
+                    ha.add_patch(Rectangle((ci, ri), 1, 1, facecolor=fc, edgecolor="#FFFFFF", linewidth=0.8))
+            ha.set_xlim(0, len(eng.COLUMN_NAMES))
+            ha.set_ylim(0, len(ctx_idx))
+            ha.invert_yaxis()
+            ha.set_xticks([i + 0.5 for i in range(len(eng.COLUMN_NAMES))])
+            ha.set_xticklabels(eng.COLUMN_NAMES, rotation=40, ha="right")
+            ha.set_yticks([i + 0.5 for i in range(len(ctx_idx))])
+            ha.set_yticklabels([str(i + 1) for i in ctx_idx])
+            ha.set_title("Missingness Context Map (Red = Missing Cell, Amber = Affected Column)")
+            hf.tight_layout()
+            st.pyplot(hf)
+
+        with tab3:
+            render_spatial_card(
+                "Dynamic Categorical Bar Charts via Raw Rectangle Primitives",
+                "Auto-scales bar widths based on category cardinality and annotates exact counts and group shares."
+            )
+            cat_col = st.selectbox("Select Categorical Feature", ["sex", "cp", "fbs", "restecg", "exang", "slope", "ca", "thal"], index=1)
+            counts = {}
+            for r in state["unique_rows"]:
+                counts[r[cat_col]] = counts.get(r[cat_col], 0) + 1
+            cats = sorted(counts.keys())
+            tot = sum(counts.values())
+            palette = ["#0A84FF", "#F97316", "#14B8A6", "#8B5CF6", "#EF4444"]
+            cf, ca = plt.subplots(figsize=(8.5, 4.0))
+            bw = min(0.6, 2.0 / len(cats))
+            for idx, c in enumerate(cats):
+                cnt = counts[c]
+                ca.add_patch(Rectangle((idx - bw / 2, 0), bw, cnt, facecolor=palette[idx % len(palette)], edgecolor="#FFFFFF"))
+                ca.text(idx, cnt + max(counts.values()) * 0.03, f"{cnt} ({cnt / tot * 100:.1f}%)", ha="center", fontsize=9, fontweight="bold")
+            ca.set_xlim(-0.6, len(cats) - 0.4)
+            ca.set_ylim(0, max(counts.values()) * 1.2)
+            ca.set_xticks(range(len(cats)))
+            ca.set_xticklabels([eng.CLINICAL_LABELS[cat_col].get(c, str(c)) for c in cats])
+            ca.set_ylabel("Patient Count")
+            ca.set_title(f"Category Distribution: {cat_col.upper()}")
+            ca.grid(axis="y", color="#E2E8F0")
+            cf.tight_layout()
+            st.pyplot(cf)
+
+    # =======================================================================
+    # DATE 6: 26 OCT 2026
+    # =======================================================================
+    elif entry["date"] == "26 Oct 2026":
+        with tab1:
+            render_spatial_card(
+                "Manual Gaussian Kernel Density Estimation (KDE) Violin Plots",
+                "Computes Silverman bandwidth and Gaussian kernel densities from scratch with embedded IQR & Median markers."
+            )
+            vf, vaxes = plt.subplots(1, 5, figsize=(15, 4.2))
+            for idx, feat in enumerate(eng.NUMERIC_FEATURES):
+                ax = vaxes[idx]
+                all_v = eng.get_column_values(state["unique_rows"], feat)
+                bw = 1.06 * eng.calc_std(all_v) * (len(all_v) ** (-0.2))
+                g0, g1 = eng.calc_min(all_v) - 2.5 * bw, eng.calc_max(all_v) + 2.5 * bw
+                grid = [g0 + (g1 - g0) * k / 79 for k in range(80)]
+                for tv, pos, col in [(0, 0.8, "#0A84FF"), (1, 1.8, "#EF4444")]:
+                    gv = [r[feat] for r in state["unique_rows"] if r["target"] == tv]
+                    dens = eng.calc_gaussian_kde(gv, grid)
+                    md = eng.calc_max(dens) or 1.0
+                    hw = [d / md * 0.35 for d in dens]
+                    ax.fill_betweenx(grid, [pos - w for w in hw], [pos + w for w in hw], color=col, alpha=0.55)
+                    q1, med, q3 = eng.calc_quartile(gv, 25), eng.calc_median(gv), eng.calc_quartile(gv, 75)
+                    ax.plot([pos, pos], [q1, q3], color="#0F172A", linewidth=4)
+                    ax.scatter([pos], [med], color="#FFFFFF", edgecolor="#0F172A", s=30, zorder=5)
+                ax.set_xticks([0.8, 1.8])
+                ax.set_xticklabels(["No", "Yes"])
+                ax.set_title(feat, fontweight="bold")
+                ax.grid(axis="y", color="#E2E8F0")
+            vf.tight_layout()
+            st.pyplot(vf)
+
+        with tab2:
+            render_spatial_card(
+                "Multi-Attribute Dynamic Scatter Explorer (Size = Age, Color = Diagnosis)",
+                "Encodes 4 clinical dimensions simultaneously in a single custom scatter projection."
+            )
+            sc1, sc2 = st.columns(2)
+            x_ax = sc1.selectbox("X-Axis Feature", ["chol", "age", "trestbps", "oldpeak"], index=0)
+            y_ax = sc2.selectbox("Y-Axis Feature", ["thalach", "risk_factor", "oldpeak", "chol"], index=0)
+            xv = [r[x_ax] for r in state["featured_rows"]]
+            yv = [r[y_ax] for r in state["featured_rows"]]
+            ages = [r["age"] for r in state["featured_rows"]]
+            amin, amax = eng.calc_min(ages), eng.calc_max(ages)
+            sizes = [25 + (a - amin) / (amax - amin) * 155 for a in ages]
+            cols = ["#EF4444" if r["target"] == 1 else "#0A84FF" for r in state["featured_rows"]]
+            sf, sa = plt.subplots(figsize=(9.5, 4.3))
+            sa.scatter(xv, yv, s=sizes, c=cols, alpha=0.62, edgecolors="#FFFFFF", linewidth=0.5)
+            sa.set_title(f"{x_ax} vs {y_ax} (r = {eng.calc_pearson_corr(xv, yv):.2f} | Bubble Size = Age)")
+            sa.set_xlabel(x_ax)
+            sa.set_ylabel(y_ax)
+            sa.grid(color="#E2E8F0")
+            sf.tight_layout()
+            st.pyplot(sf)
+
+        with tab3:
+            render_spatial_card(
+                "Manual Pearson Correlation Heatmap Matrix",
+                "Constructed with custom RGB color interpolation and Rectangle patches without sns.heatmap()."
+            )
+            m_feats = ["age", "trestbps", "chol", "thalach", "oldpeak", "risk_factor", "target"]
+            n_m = len(m_feats)
+            hm_f, hm_a = plt.subplots(figsize=(7.5, 6.2))
+            for ri in range(n_m):
+                for ci in range(n_m):
+                    r_val = eng.calc_pearson_corr(
+                        eng.get_column_values(state["featured_rows"], m_feats[ri]),
+                        eng.get_column_values(state["featured_rows"], m_feats[ci])
+                    )
+                    fill = blend_hex("#1D4ED8", "#F8FAFC", r_val + 1) if r_val <= 0 else blend_hex("#F8FAFC", "#DC2626", r_val)
+                    dr = n_m - ri - 1
+                    hm_a.add_patch(Rectangle((ci, dr), 1, 1, facecolor=fill, edgecolor="#FFFFFF", linewidth=1.2))
+                    hm_a.text(ci + 0.5, dr + 0.5, f"{r_val:.2f}", ha="center", va="center", color="#FFFFFF" if abs(r_val) > 0.55 else "#0F172A", fontsize=9)
+            hm_a.set_xlim(0, n_m)
+            hm_a.set_ylim(0, n_m)
+            hm_a.set_xticks([i + 0.5 for i in range(n_m)])
+            hm_a.set_xticklabels(m_feats, rotation=35, ha="right")
+            hm_a.set_yticks([i + 0.5 for i in range(n_m)])
+            hm_a.set_yticklabels(list(reversed(m_feats)))
+            hm_a.set_title("Manual Correlation Matrix")
+            hm_f.tight_layout()
+            st.pyplot(hm_f)
+
+    # =======================================================================
+    # DATE 7: 27 OCT 2026
+    # =======================================================================
+    elif entry["date"] == "27 Oct 2026":
+        with tab1:
+            render_spatial_card(
+                "Dual-Rule Anomaly Detection (IQR Fences vs |Z-Score| > 3)",
+                "Identifies mild distribution tails (IQR-only) versus extreme 3-sigma outliers (IQR + Z-score overlap)."
+            )
+            out_tbl = []
+            for f in eng.NUMERIC_FEATURES:
+                vals = eng.get_column_values(state["unique_rows"], f)
+                q1, q3 = eng.calc_quartile(vals, 25), eng.calc_quartile(vals, 75)
+                iqr = q3 - q1
+                lo_i, hi_i = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+                mu, sd = eng.calc_mean(vals), eng.calc_std(vals)
+                iqr_c = sum(1 for v in vals if v < lo_i or v > hi_i)
+                z_c = sum(1 for v in vals if abs((v - mu) / sd) > 3.0)
+                ov_c = sum(1 for v in vals if (v < lo_i or v > hi_i) and abs((v - mu) / sd) > 3.0)
+                out_tbl.append({
+                    "Feature": f,
+                    "IQR Bounds": f"{lo_i:.1f} to {hi_i:.1f}",
+                    "Z-Score (±3σ) Bounds": f"{mu - 3*sd:.1f} to {mu + 3*sd:.1f}",
+                    "IQR Outliers": iqr_c,
+                    "Z-Score Outliers": z_c,
+                    "Both Rules Overlap": ov_c
+                })
+            st.dataframe(out_tbl, use_container_width=True, hide_index=True)
+
+        with tab2:
+            render_spatial_card(
+                "Raw Patch 100% Stacked Bar Chart (Sex vs Heart Disease Proportion)",
+                "Built strictly from Rectangle patches showing exact intra-group diagnosis proportions."
+            )
+            sf, sa = plt.subplots(figsize=(6.8, 4.3))
+            for idx, (sv, lbl) in enumerate([(0.0, "Female"), (1.0, "Male")]):
+                sub = [r for r in state["unique_rows"] if r["sex"] == sv]
+                c0 = sum(1 for r in sub if r["target"] == 0)
+                c1 = len(sub) - c0
+                p0, p1 = c0 / len(sub) * 100, c1 / len(sub) * 100
+                sa.add_patch(Rectangle((idx - 0.28, 0), 0.56, p0, facecolor="#0A84FF", edgecolor="#FFFFFF"))
+                sa.add_patch(Rectangle((idx - 0.28, p0), 0.56, p1, facecolor="#EF4444", edgecolor="#FFFFFF"))
+                sa.text(idx, p0 / 2, f"No Disease\n{c0} ({p0:.1f}%)", ha="center", va="center", color="#FFFFFF", fontweight="bold")
+                sa.text(idx, p0 + p1 / 2, f"Disease\n{c1} ({p1:.1f}%)", ha="center", va="center", color="#FFFFFF", fontweight="bold")
+            sa.set_xlim(-0.6, 1.6)
+            sa.set_ylim(0, 100)
+            sa.set_xticks([0, 1])
+            sa.set_xticklabels(["Female (n=97)", "Male (n=206)"])
+            sa.set_ylabel("Group Share (%)")
+            sa.set_title("Heart Disease Prevalence by Sex")
+            sf.tight_layout()
+            st.pyplot(sf)
+
+        with tab3:
+            render_spatial_card(
+                "Manual Chi-Square Hypothesis Test (Simpson's Numerical Integration for p-Value)",
+                "Computes contingency tables, expected frequencies, chi-square statistics, and gamma-density p-values without SciPy."
+            )
+            chi_res = [eng.manual_chi_square_test(state["unique_rows"], c) for c in ["sex", "cp", "fbs", "restecg", "exang", "slope", "ca", "thal"]]
+            chi_res.sort(key=lambda x: x["chi_square"], reverse=True)
+            st.dataframe([
+                {
+                    "Feature": r["feature"],
+                    "Chi-Square": round(r["chi_square"], 3),
+                    "df": r["df"],
+                    "p-Value": f"{r['p_value']:.3e}",
+                    "Critical (α=0.05)": r["critical"],
+                    "Statistically Significant": "Yes ✅" if r["significant"] else "No ❌"
+                }
+                for r in chi_res
+            ], use_container_width=True, hide_index=True)
+
+    # =======================================================================
+    # DATE 8: 02 NOV 2026
+    # =======================================================================
+    elif entry["date"] == "02 Nov 2026":
+        with tab1:
+            render_spatial_card(
+                "From-Scratch Decision Tree Gini Feature Importance Ranking",
+                "Aggregates sample-weighted Gini impurity reductions across recursive tree splits."
+            )
+            ranked = sorted(state["dt_imp_02nov"].items(), key=lambda x: x[1], reverse=True)
+            fig, ax = plt.subplots(figsize=(8.8, 4.3))
+            ax.barh([x[0] for x in reversed(ranked)], [x[1] * 100 for x in reversed(ranked)], color="#0A84FF")
+            ax.set_xlabel("Normalized Gini Importance (%)")
+            ax.set_title("Manual Decision Tree Feature Importance Ranking")
+            ax.grid(axis="x", color="#E2E8F0")
+            fig.tight_layout()
+            st.pyplot(fig)
+
+        with tab2:
+            render_spatial_card(
+                "Manual Variance Inflation Factor (VIF) via Gaussian Elimination",
+                "Solves normal equations (XᵀX)β = Xᵀy with partial pivoting for every continuous predictor without Statsmodels."
+            )
+            st.dataframe(state["vif_table"], use_container_width=True, hide_index=True)
+            st.caption("Original clinical features all exhibit VIF < 1.5 (Low multicollinearity), while engineered `risk_factor` intentionally shares variance with `chol` and `thalach`.")
+
+        with tab3:
+            render_spatial_card(
+                "Outlier Handling Strategy Comparison (IQR Winsorization vs 5/95% vs Log1p)",
+                "Evaluates distribution stabilization while preserving all 303 patient rows and clinical interpretability."
+            )
+            sel_s_feat = st.selectbox("Inspect Skewed Clinical Feature", eng.SKEWED_FEATURES)
+            before_v = [r[sel_s_feat] for r in state["featured_rows"]]
+            rows_cmp = []
+            for label, ds in [
+                ("Original (Before)", state["featured_rows"]),
+                ("IQR Winsorization (Selected)", state["iqr_win_rows"]),
+                ("5th/95th Percentile Clip", state["pct_win_rows"]),
+                ("Log1p Transformation", state["log_tr_rows"])
+            ]:
+                av = [r[sel_s_feat] for r in ds]
+                rows_cmp.append({
+                    "Strategy": label,
+                    "Min": round(eng.calc_min(av), 2),
+                    "Max": round(eng.calc_max(av), 2),
+                    "Mean": round(eng.calc_mean(av), 2),
+                    "Median": round(eng.calc_median(av), 2),
+                    "Std Dev": round(eng.calc_std(av), 2)
+                })
+            st.dataframe(rows_cmp, use_container_width=True, hide_index=True)
+
+    # =======================================================================
+    # DATE 9: 03 NOV 2026
+    # =======================================================================
+    elif entry["date"] == "03 Nov 2026":
+        with tab1:
+            render_spatial_card(
+                "Final Cleaned Dataset Export & Compact Serialization",
+                "Exports IQR-winsorized, one-hot encoded, robust-scaled modeling matrix (303 rows × 22 features + target)."
+            )
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Final Rows", len(state["final_cleaned_rows"]))
+            c2.metric("Model Input Features", len(state["model_features"]))
+            f_sz = os.path.getsize("data/final_cleaned_heart_03nov.csv") if os.path.exists("data/final_cleaned_heart_03nov.csv") else 0
+            c3.metric("Final CSV Size", f"{f_sz:,} bytes")
+            st.dataframe(state["final_cleaned_rows"][:10], use_container_width=True, hide_index=True)
+
+        with tab2:
+            render_spatial_card(
+                "Manual Stratified 80/20 Train-Test Split (LCG Deterministic Shuffle)",
+                "Guarantees exact class balance across splits with zero index leakage."
+            )
+            overlap = len(set(state["tr_idx"]).intersection(set(state["te_idx"])))
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Train Set (80%)", f"{len(state['train_rows'])} rows", f"{sum(state['y_train'])/len(state['y_train'])*100:.1f}% Positive")
+            c2.metric("Test Set (20%)", f"{len(state['test_rows'])} rows", f"{sum(state['y_test'])/len(state['y_test'])*100:.1f}% Positive")
+            c3.metric("Train/Test Index Overlap", overlap, "Zero Leakage Verified")
+
+        with tab3:
+            render_spatial_card(
+                "Logistic Regression from Scratch (Batch Gradient Descent)",
+                "Trained for 800 epochs using binary cross-entropy loss and custom sigmoid activation."
+            )
+            m = state["lr_te_m"]
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Test Accuracy", f"{m['accuracy']*100:.2f}%", f"Train: {state['lr_tr_m']['accuracy']*100:.2f}%")
+            c2.metric("Precision", f"{m['precision']*100:.2f}%")
+            c3.metric("Recall", f"{m['recall']*100:.2f}%")
+            c4.metric("F1-Score", f"{m['f1_score']*100:.2f}%")
+
+            lf, la = plt.subplots(figsize=(8.8, 3.6))
+            la.plot(range(1, len(state["lr_loss"]) + 1), state["lr_loss"], color="#0A84FF", linewidth=2)
+            la.set_title("Gradient Descent Training Loss Convergence (800 Epochs)")
+            la.set_xlabel("Epoch")
+            la.set_ylabel("Binary Cross-Entropy Loss")
+            la.grid(color="#E2E8F0")
+            lf.tight_layout()
+            st.pyplot(lf)
+
+    # =======================================================================
+    # DATE 10: 26 NOV 2026
+    # =======================================================================
+    elif entry["date"] == "26 Nov 2026":
+        with tab1:
+            render_spatial_card(
+                "Manual Recursive Decision Tree & Patient Rule-Path Tracer",
+                "Compares linear Logistic Regression against recursive Gini tree splits and traces step-by-step clinical thresholds."
+            )
+            st.dataframe([
+                {
+                    "Model": "Logistic Regression (Scratch)",
+                    "Train Acc": f"{state['lr_tr_m']['accuracy']*100:.2f}%",
+                    "Test Acc": f"{state['lr_te_m']['accuracy']*100:.2f}%",
+                    "Precision": f"{state['lr_te_m']['precision']*100:.2f}%",
+                    "Recall": f"{state['lr_te_m']['recall']*100:.2f}%",
+                    "F1-Score": f"{state['lr_te_m']['f1_score']*100:.2f}%"
+                },
+                {
+                    "Model": "Decision Tree (Baseline Depth=4)",
+                    "Train Acc": f"{state['dt_tr_m']['accuracy']*100:.2f}%",
+                    "Test Acc": f"{state['dt_te_m']['accuracy']*100:.2f}%",
+                    "Precision": f"{state['dt_te_m']['precision']*100:.2f}%",
+                    "Recall": f"{state['dt_te_m']['recall']*100:.2f}%",
+                    "F1-Score": f"{state['dt_te_m']['f1_score']*100:.2f}%"
+                }
+            ], use_container_width=True, hide_index=True)
+
+            p_idx = st.slider("Inspect Test Patient Decision Path (Index 0 to 60)", 0, len(state["test_rows"]) - 1, 0)
+            path_str = eng.trace_decision_path(state["base_dt"], state["test_rows"][p_idx])
+            st.markdown(f'<div class="path-box"><b>Patient #{p_idx+1} (Actual Target = {state["y_test"][p_idx]}):</b><br>{path_str}</div>', unsafe_allow_html=True)
+
+        with tab2:
+            render_spatial_card(
+                "Manual 5-Fold GridSearch CV (24 Hyperparameter Combinations)",
+                "Evaluated criterion (gini/entropy) × max_depth (2..5) × min_samples_split (4, 8, 14) without GridSearchCV."
+            )
+            bp = state["best_params"]
+            st.success(
+                f"**Optimal Hyperparameters:** Criterion = `{bp['criterion']}` | Max Depth = `{bp['max_depth']}` | "
+                f"Min Samples Split = `{bp['min_samples_split']}` → 5-Fold CV Accuracy: **{bp['cv_accuracy']*100:.2f}%** | "
+                f"Holdout Test Accuracy: **{state['tuned_dt_te_m']['accuracy']*100:.2f}%**"
+            )
+            st.dataframe([
+                {
+                    "Rank": i + 1,
+                    "Criterion": r["criterion"],
+                    "Max Depth": r["max_depth"],
+                    "Min Split": r["min_samples_split"],
+                    "5-Fold CV Acc": f"{r['cv_accuracy']*100:.2f}%",
+                    "5-Fold CV F1": f"{r['cv_f1']*100:.2f}%"
+                }
+                for i, r in enumerate(state["grid_results"][:10])
+            ], use_container_width=True, hide_index=True)
+
+        with tab3:
+            render_spatial_card(
+                "Manual Confusion Matrices & Clinical Misclassification Analysis",
+                "Plots TP, TN, FP (False Alarms), and FN (Missed Cases) across all three classifiers."
+            )
+            cm_fig, cm_axes = plt.subplots(1, 3, figsize=(13.5, 4.1))
+            for idx, (title, m) in enumerate([
+                ("Logistic Regression", state["lr_te_m"]),
+                ("Baseline Decision Tree", state["dt_te_m"]),
+                ("Tuned Decision Tree", state["tuned_dt_te_m"])
+            ]):
+                ax = cm_axes[idx]
+                mat = [[m["tn"], m["fp"]], [m["fn"], m["tp"]]]
+                lbls = [[f"TN\n{m['tn']}", f"FP\n{m['fp']}"], [f"FN\n{m['fn']}", f"TP\n{m['tp']}"]]
+                for r in range(2):
+                    for c in range(2):
+                        fill = "#1D4ED8" if r == c else "#FEE2E2"
+                        tc = "#FFFFFF" if r == c else "#991B1B"
+                        ax.add_patch(Rectangle((c, 1 - r), 1, 1, facecolor=fill, edgecolor="#FFFFFF", linewidth=1.5))
+                        ax.text(c + 0.5, 1.5 - r, lbls[r][c], ha="center", va="center", color=tc, fontweight="bold", fontsize=11)
+                ax.set_xlim(0, 2); ax.set_ylim(0, 2)
+                ax.set_xticks([0.5, 1.5]); ax.set_xticklabels(["Pred 0", "Pred 1"])
+                ax.set_yticks([0.5, 1.5]); ax.set_yticklabels(["Act 1", "Act 0"])
+                ax.set_title(f"{title}\nAcc: {m['accuracy']*100:.1f}% | FN: {m['fn']}")
+            cm_fig.tight_layout()
+            st.pyplot(cm_fig)
+
+    # =======================================================================
+    # DATE 11: 30 NOV 2026
+    # =======================================================================
+    elif entry["date"] == "30 Nov 2026":
+        with tab1:
+            render_spatial_card(
+                "From-Scratch Random Forest (25 Bootstrap Trees + Random Feature Subspaces)",
+                "Constructs 25 independent Gini trees on LCG bootstrap samples with sqrt(p) feature subsampling and majority voting."
+            )
+            m = state["rf_te_m"]
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("RF Test Accuracy", f"{m['accuracy']*100:.2f}%", f"Train: {state['rf_tr_m']['accuracy']*100:.2f}%")
+            c2.metric("Precision", f"{m['precision']*100:.2f}%")
+            c3.metric("Recall", f"{m['recall']*100:.2f}%")
+            c4.metric("F1-Score", f"{m['f1_score']*100:.2f}%")
+
+        with tab2:
+            render_spatial_card(
+                "From-Scratch XGBoost (2nd-Order Gradient Boosting) vs Random Forest",
+                "Fits regularized weak learners sequentially on log-loss gradients & Hessians with L2 lambda=1.5 and gamma=0.05."
+            )
+            st.dataframe([
+                {
+                    "Ensemble Model": "Manual Random Forest (25 Trees)",
+                    "Train Acc": f"{state['rf_tr_m']['accuracy']*100:.2f}%",
+                    "Test Acc": f"{state['rf_te_m']['accuracy']*100:.2f}%",
+                    "Precision": f"{state['rf_te_m']['precision']*100:.2f}%",
+                    "Recall": f"{state['rf_te_m']['recall']*100:.2f}%",
+                    "F1-Score": f"{state['rf_te_m']['f1_score']*100:.2f}%"
+                },
+                {
+                    "Ensemble Model": "Manual XGBoost (35 Boosted Rounds)",
+                    "Train Acc": f"{state['xgb_tr_m']['accuracy']*100:.2f}%",
+                    "Test Acc": f"{state['xgb_te_m']['accuracy']*100:.2f}%",
+                    "Precision": f"{state['xgb_te_m']['precision']*100:.2f}%",
+                    "Recall": f"{state['xgb_te_m']['recall']*100:.2f}%",
+                    "F1-Score": f"{state['xgb_te_m']['f1_score']*100:.2f}%"
+                }
+            ], use_container_width=True, hide_index=True)
+
+            top10 = sorted(state["model_features"], key=lambda f: max(state["rf_imp"][f], state["xgb_imp"][f]), reverse=True)[:10]
+            ef, ea = plt.subplots(figsize=(9.5, 4.4))
+            yp = list(range(len(top10)))
+            rev_f = list(reversed(top10))
+            ea.barh([y - 0.18 for y in yp], [state["rf_imp"][f] * 100 for f in rev_f], height=0.35, color="#0A84FF", label="Random Forest (Gini)")
+            ea.barh([y + 0.18 for y in yp], [state["xgb_imp"][f] * 100 for f in rev_f], height=0.35, color="#F97316", label="XGBoost (2nd-Order Gain)")
+            ea.set_yticks(yp)
+            ea.set_yticklabels(rev_f)
+            ea.set_xlabel("Normalized Importance (%)")
+            ea.set_title("Feature Importance Shift: Bagging (RF) vs Sequential Boosting (XGBoost)")
+            ea.legend(frameon=False)
+            ea.grid(axis="x", color="#E2E8F0")
+            ef.tight_layout()
+            st.pyplot(ef)
+
+        with tab3:
+            render_spatial_card(
+                "Manual 5-Fold Stratified Cross-Validation Across All 4 Scratch Models",
+                "Evaluates generalization across all 303 patients using custom stratified folds and Mean ± Std aggregation."
+            )
+            cv_rec = state["cv_records"]
+            models = ["Logistic Regression", "Decision Tree", "Random Forest", "XGBoost"]
+            st.dataframe([
+                {
+                    "Model": m,
+                    "CV Accuracy": f"{eng.calc_mean(cv_rec[m]['acc']):.2f}% ± {eng.calc_std(cv_rec[m]['acc']):.2f}%",
+                    "CV Precision": f"{eng.calc_mean(cv_rec[m]['prec']):.2f}% ± {eng.calc_std(cv_rec[m]['prec']):.2f}%",
+                    "CV Recall": f"{eng.calc_mean(cv_rec[m]['rec']):.2f}% ± {eng.calc_std(cv_rec[m]['rec']):.2f}%",
+                    "CV F1-Score": f"{eng.calc_mean(cv_rec[m]['f1']):.2f}% ± {eng.calc_std(cv_rec[m]['f1']):.2f}%"
+                }
+                for m in models
+            ], use_container_width=True, hide_index=True)
+
+            st.markdown("**Fold-by-Fold Accuracy Breakdown:**")
+            st.dataframe(state["fold_rows_summary"], use_container_width=True, hide_index=True)
+
+# ---------------------------------------------------------------------------
+# MODE 2: LIVE CLINICAL RISK SIMULATOR (ALL 4 MODELS IN REAL TIME)
+# ---------------------------------------------------------------------------
+else:
+    render_spatial_card(
+        "Spatial Clinical Risk Simulator (4 From-Scratch Models Consensus)",
+        "Adjust patient biomarkers below. Inputs pass through your manual categorical encoder, domain risk_factor calculator, IQR bounds, one-hot expander, and robust scaler in real time.",
+        "LIVE INFERENCE ENGINE"
+    )
+
+    col_a, col_b, col_c = st.columns(3)
+    with col_a:
+        age = st.slider("Age (years)", 29, 77, 54)
+        sex = st.selectbox("Sex", [1.0, 0.0], format_func=lambda x: "Male (1)" if x == 1.0 else "Female (0)")
+        cp = st.selectbox("Chest Pain Type (cp)", [1.0, 2.0, 3.0, 4.0], index=3, format_func=lambda x: f"{int(x)} · {eng.CLINICAL_LABELS['cp'][x]}")
+        trestbps = st.slider("Resting Blood Pressure (mm Hg)", 94, 200, 130)
+        chol = st.slider("Serum Cholesterol (mg/dl)", 126, 400, 245)
+
+    with col_b:
+        fbs = st.selectbox("Fasting Blood Sugar > 120 mg/dl", [0.0, 1.0], format_func=lambda x: "Yes (1)" if x == 1.0 else "No (0)")
+        restecg = st.selectbox("Resting ECG (restecg)", [0.0, 1.0, 2.0], format_func=lambda x: f"{int(x)} · {eng.CLINICAL_LABELS['restecg'][x]}")
+        thalach = st.slider("Max Heart Rate Achieved (thalach)", 71, 202, 148)
+        exang = st.selectbox("Exercise-Induced Angina (exang)", [0.0, 1.0], format_func=lambda x: "Yes (1)" if x == 1.0 else "No (0)")
+
+    with col_c:
+        oldpeak = st.slider("ST Depression (oldpeak)", 0.0, 6.2, 1.2, 0.1)
+        slope = st.selectbox("ST Slope (slope)", [1.0, 2.0, 3.0], index=1, format_func=lambda x: f"{int(x)} · {eng.CLINICAL_LABELS['slope'][x]}")
+        ca = st.selectbox("Major Vessels Colored (ca)", [0.0, 1.0, 2.0, 3.0], format_func=lambda x: f"{int(x)} vessels")
+        thal = st.selectbox("Thalassemia (thal)", [3.0, 6.0, 7.0], index=2, format_func=lambda x: f"{int(x)} · {eng.CLINICAL_LABELS['thal'][x]}")
+
+    patient_payload = {
+        "age": float(age), "sex": float(sex), "cp": float(cp),
+        "trestbps": float(trestbps), "chol": float(chol), "fbs": float(fbs),
+        "restecg": float(restecg), "thalach": float(thalach), "exang": float(exang),
+        "oldpeak": float(oldpeak), "slope": float(slope), "ca": float(ca), "thal": float(thal)
+    }
+    res = eng.predict_single_patient(patient_payload, state)
+
+    st.markdown("### 🧬 Real-Time Multi-Model Consensus")
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("Engineered Risk Factor", f"{res['risk_factor']:.1f} / 100")
+    m2.metric("Logistic Regression", "Heart Disease" if res["lr_pred"] == 1 else "No Disease", f"Prob: {res['lr_prob']*100:.1f}%")
+    m3.metric("Tuned Decision Tree", "Heart Disease" if res["dt_pred"] == 1 else "No Disease", "Rule Path")
+    m4.metric("Random Forest (25T)", "Heart Disease" if res["rf_pred"] == 1 else "No Disease", f"Votes: {res['rf_prob']*100:.1f}%")
+    m5.metric("XGBoost (35R)", "Heart Disease" if res["xgb_pred"] == 1 else "No Disease", f"Prob: {res['xgb_prob']*100:.1f}%")
+
+    st.markdown(f'<div class="path-box"><b>Tuned Decision Tree Clinical Trace:</b><br>{res["dt_path"]}</div>', unsafe_allow_html=True)
