@@ -336,7 +336,7 @@ st.markdown(
 )
 
 # ---------------------------------------------------------------------------
-# MODE 1: DATE-WISE 33 TASKS EXPLORER
+# MODE 1: MILESTONE TIMELINE EXPLORER
 # ---------------------------------------------------------------------------
 if workspace_mode == "📅 Milestone Timeline Explorer":
     entry = eng.DATE_CATALOG[selected_idx]
@@ -1134,12 +1134,193 @@ if workspace_mode == "📅 Milestone Timeline Explorer":
             st.markdown("**Fold-by-Fold Accuracy Breakdown:**")
             st.dataframe(state["fold_rows_summary"], use_container_width=True, hide_index=True)
 
+    elif entry["date"] == "01 Dec 2026":
+        with tab1:
+            render_spatial_card(
+                "Manual XGBoost Random Search",
+                "Twelve unique LCG-sampled configurations are ranked by five-fold stratified accuracy, then F1-score."
+            )
+            best_params = state["best_xgb_params"]
+            baseline_metrics = state["xgb_te_m"]
+            tuned_metrics = state["tuned_xgb_test_m"]
+            st.success(
+                "Best configuration: {} rounds · learning rate {} · depth {} · lambda {} · gamma {} "
+                "| CV accuracy {:.2f}% · CV F1 {:.2f}%".format(
+                    best_params["n_rounds"],
+                    best_params["learning_rate"],
+                    best_params["max_depth"],
+                    best_params["reg_lambda"],
+                    best_params["gamma_reg"],
+                    best_params["cv_accuracy"] * 100,
+                    best_params["cv_f1"] * 100
+                )
+            )
+            st.dataframe([
+                {
+                    "Rank": rank_index + 1,
+                    "Rounds": trial["n_rounds"],
+                    "Learning rate": trial["learning_rate"],
+                    "Depth": trial["max_depth"],
+                    "Lambda": trial["reg_lambda"],
+                    "Gamma": trial["gamma_reg"],
+                    "Mean 5-fold accuracy": "{:.2f}%".format(trial["cv_accuracy"] * 100),
+                    "Mean 5-fold F1": "{:.2f}%".format(trial["cv_f1"] * 100)
+                }
+                for rank_index, trial in enumerate(state["xgb_random_search_results"])
+            ], hide_index=True)
+            st.dataframe([
+                {
+                    "Model": "Baseline XGBoost",
+                    "Test accuracy": "{:.2f}%".format(baseline_metrics["accuracy"] * 100),
+                    "Precision": "{:.2f}%".format(baseline_metrics["precision"] * 100),
+                    "Recall": "{:.2f}%".format(baseline_metrics["recall"] * 100),
+                    "F1-score": "{:.2f}%".format(baseline_metrics["f1_score"] * 100)
+                },
+                {
+                    "Model": "Tuned XGBoost",
+                    "Test accuracy": "{:.2f}%".format(tuned_metrics["accuracy"] * 100),
+                    "Precision": "{:.2f}%".format(tuned_metrics["precision"] * 100),
+                    "Recall": "{:.2f}%".format(tuned_metrics["recall"] * 100),
+                    "F1-score": "{:.2f}%".format(tuned_metrics["f1_score"] * 100)
+                }
+            ], hide_index=True)
+
+        with tab2:
+            render_spatial_card(
+                "Interactive Threshold and Multi-Model ROC Analysis",
+                "Compare sensitivity against false-alarm rate across the full threshold range; the slider also summarizes one operating point."
+            )
+            selected_threshold = st.slider(
+                "Probability threshold",
+                min_value=0.0,
+                max_value=1.0,
+                value=0.5,
+                step=0.01,
+                key="roc_probability_threshold"
+            )
+            roc_figure, roc_axis = plt.subplots(figsize=(9.5, 6))
+            roc_colors = {
+                "Logistic Regression": "#2676A5",
+                "Decision Tree": "#0F766E",
+                "Random Forest": "#E07A3F",
+                "Tuned XGBoost": "#7C3AED",
+                "Soft-Margin SVM": "#D64545"
+            }
+            roc_rows = []
+            for model_name, roc_result in state["roc_results"].items():
+                false_alarm_rates = [point["fpr"] for point in roc_result["points"]]
+                sensitivities = [point["tpr"] for point in roc_result["points"]]
+                roc_axis.plot(
+                    false_alarm_rates,
+                    sensitivities,
+                    linewidth=2,
+                    color=roc_colors[model_name],
+                    label="{} (AUC {:.3f})".format(model_name, roc_result["auc"])
+                )
+
+                score_values = state["roc_model_scores"][model_name]
+                threshold_predictions = [
+                    1 if score >= selected_threshold else 0
+                    for score in score_values
+                ]
+                threshold_metrics = eng.compute_classification_metrics(
+                    state["y_test"],
+                    threshold_predictions
+                )
+                roc_rows.append({
+                    "Model": model_name,
+                    "AUC": "{:.3f}".format(roc_result["auc"]),
+                    "Youden threshold": "{:.3f}".format(roc_result["optimal_threshold"]),
+                    "Sensitivity at slider": "{:.2f}%".format(threshold_metrics["recall"] * 100),
+                    "False-alarm rate at slider": "{:.2f}%".format(
+                        threshold_metrics["fp"] / (threshold_metrics["fp"] + threshold_metrics["tn"]) * 100
+                        if threshold_metrics["fp"] + threshold_metrics["tn"] else 0.0
+                    ),
+                    "Accuracy at slider": "{:.2f}%".format(threshold_metrics["accuracy"] * 100)
+                })
+
+            roc_axis.plot([0, 1], [0, 1], linestyle="--", color="#64748B", linewidth=1.2, label="Random chance")
+            roc_axis.set_xlim(0, 1)
+            roc_axis.set_ylim(0, 1.02)
+            roc_axis.set_xlabel("False-positive rate (false alarms)")
+            roc_axis.set_ylabel("True-positive rate (sensitivity)")
+            roc_axis.set_title("Holdout ROC Curves with Manual AUC")
+            roc_axis.grid(color="#DCE3E8", linewidth=0.7)
+            roc_axis.legend(frameon=False, loc="lower right")
+            roc_figure.tight_layout()
+            st.pyplot(roc_figure)
+            st.dataframe(roc_rows, hide_index=True)
+            st.info(
+                "Lowering the threshold generally increases sensitivity but can also increase false alarms. "
+                "The Youden threshold selects the measured point with the largest sensitivity-minus-false-alarm difference; "
+                "clinical use should choose an operating point based on the relative cost of missed cases and unnecessary follow-up."
+            )
+
+        with tab3:
+            render_spatial_card(
+                "Soft-Margin SVM Hinge-Loss Convergence and Support Diagnostics",
+                "A linear margin classifier trained with decayed sub-gradient updates and a tunable regularization penalty."
+            )
+            svm_metrics = state["svm_test_m"]
+            svm_train_metrics = state["svm_train_m"]
+            metric_columns = st.columns(5)
+            metric_columns[0].metric("Test accuracy", "{:.2f}%".format(svm_metrics["accuracy"] * 100))
+            metric_columns[1].metric("Precision", "{:.2f}%".format(svm_metrics["precision"] * 100))
+            metric_columns[2].metric("Recall", "{:.2f}%".format(svm_metrics["recall"] * 100))
+            metric_columns[3].metric("F1-score", "{:.2f}%".format(svm_metrics["f1_score"] * 100))
+            metric_columns[4].metric("Support vectors", str(state["svm_model"]["support_vector_count"]))
+            st.caption(
+                "Training accuracy: {:.2f}% · Holdout accuracy: {:.2f}% · Regularization λ: {:.3f}".format(
+                    svm_train_metrics["accuracy"] * 100,
+                    svm_metrics["accuracy"] * 100,
+                    state["svm_model"]["regularization"]
+                )
+            )
+            svm_figure, svm_axes = plt.subplots(1, 2, figsize=(12, 4.5))
+            svm_axes[0].plot(
+                range(1, len(state["svm_model"]["loss_history"]) + 1),
+                state["svm_model"]["loss_history"],
+                color="#7C3AED",
+                linewidth=2
+            )
+            svm_axes[0].set_title("Soft-Margin Objective Convergence")
+            svm_axes[0].set_xlabel("Epoch")
+            svm_axes[0].set_ylabel("Regularized hinge loss")
+            svm_axes[0].grid(color="#DCE3E8", linewidth=0.7)
+
+            svm_axes[1].hist(
+                state["svm_train_margins"],
+                bins=18,
+                alpha=0.58,
+                color="#2676A5",
+                label="Training margins"
+            )
+            svm_axes[1].hist(
+                state["svm_test_margins"],
+                bins=18,
+                alpha=0.58,
+                color="#D64545",
+                label="Holdout margins"
+            )
+            svm_axes[1].axvline(0.0, color="#334155", linestyle="--", linewidth=1.2, label="Decision boundary")
+            svm_axes[1].set_title("Signed Decision Scores")
+            svm_axes[1].set_xlabel("Raw margin score")
+            svm_axes[1].set_ylabel("Patient count")
+            svm_axes[1].legend(frameon=False)
+            svm_axes[1].grid(axis="y", color="#DCE3E8", linewidth=0.7)
+            svm_figure.tight_layout()
+            st.pyplot(svm_figure)
+            st.caption(
+                "Support vectors are training observations with signed margin at or below 1. "
+                "Their sigmoid-calibrated margins are also included in the ROC comparison."
+            )
+
 # ---------------------------------------------------------------------------
-# MODE 2: LIVE CLINICAL RISK SIMULATOR (ALL 4 MODELS IN REAL TIME)
+# MODE 2: LIVE CLINICAL RISK SIMULATOR (ALL MODELS IN REAL TIME)
 # ---------------------------------------------------------------------------
 else:
     render_spatial_card(
-        "Spatial Clinical Risk Simulator (4 From-Scratch Models Consensus)",
+        "Spatial Clinical Risk Simulator (5 From-Scratch Models Consensus)",
         "Adjust patient biomarkers below. Inputs pass through your manual categorical encoder, domain risk_factor calculator, IQR bounds, one-hot expander, and robust scaler in real time.",
         "LIVE INFERENCE ENGINE"
     )
@@ -1173,11 +1354,13 @@ else:
     res = eng.predict_single_patient(patient_payload, state)
 
     st.markdown("### 🧬 Real-Time Multi-Model Consensus")
-    m1, m2, m3, m4, m5 = st.columns(5)
+    m1, m2, m3, m4, m5, m6 = st.columns(6)
     m1.metric("Engineered Risk Factor", f"{res['risk_factor']:.1f} / 100")
     m2.metric("Logistic Regression", "Heart Disease" if res["lr_pred"] == 1 else "No Disease", f"Prob: {res['lr_prob']*100:.1f}%")
     m3.metric("Tuned Decision Tree", "Heart Disease" if res["dt_pred"] == 1 else "No Disease", "Rule Path")
     m4.metric("Random Forest (25T)", "Heart Disease" if res["rf_pred"] == 1 else "No Disease", f"Votes: {res['rf_prob']*100:.1f}%")
     m5.metric("XGBoost (35R)", "Heart Disease" if res["xgb_pred"] == 1 else "No Disease", f"Prob: {res['xgb_prob']*100:.1f}%")
+    m6.metric("Soft-Margin SVM", "Heart Disease" if res["svm_pred"] == 1 else "No Disease", f"Prob: {res['svm_prob']*100:.1f}%")
 
     st.markdown(f'<div class="path-box"><b>Tuned Decision Tree Clinical Trace:</b><br>{res["dt_path"]}</div>', unsafe_allow_html=True)
+    st.caption("Soft-Margin SVM signed margin: {:.4f}".format(res["svm_margin"]))

@@ -132,6 +132,15 @@ DATE_CATALOG = [
             "Scratch XGBoost (2nd-Order Gradient Boosting)",
             "Manual 5-Fold Stratified Cross-Validation"
         ]
+    },
+    {
+        "date": "01 Dec 2026",
+        "phase": "Phase 12 · Hyperparameter Optimization, ROC Analysis & Margin Classifiers",
+        "tasks": [
+            "Manual XGBoost Random Search",
+            "Multi-Model ROC and Threshold Analysis",
+            "Soft-Margin SVM Diagnostics"
+        ]
     }
 ]
 
@@ -882,6 +891,243 @@ def predict_manual_xgboost(X_data, base_score, boosters, learning_rate, threshol
     return preds, probs
 
 
+def sample_xgb_param_candidates(n_iter=12, seed=42):
+    search_space = {
+        "n_rounds": [20, 30, 40, 50],
+        "learning_rate": [0.05, 0.10, 0.15, 0.22],
+        "max_depth": [1, 2, 3],
+        "reg_lambda": [0.5, 1.0, 1.5, 2.5],
+        "gamma_reg": [0.0, 0.05, 0.15]
+    }
+    parameter_names = list(search_space.keys())
+    state = seed
+    modulus = 2 ** 32
+    candidates = []
+    seen = set()
+    attempts = 0
+
+    while len(candidates) < n_iter and attempts < 10000:
+        candidate = {}
+        candidate_key = []
+        for parameter_name in parameter_names:
+            state = (1664525 * state + 1013904223) % modulus
+            choices = search_space[parameter_name]
+            selected_value = choices[state % len(choices)]
+            candidate[parameter_name] = selected_value
+            candidate_key.append(selected_value)
+        candidate_key = tuple(candidate_key)
+        if candidate_key not in seen:
+            seen.add(candidate_key)
+            candidates.append(candidate)
+        attempts += 1
+
+    if len(candidates) != n_iter:
+        raise ValueError("Could not sample the requested number of unique XGBoost configurations.")
+    return candidates
+
+
+def manual_random_search_xgb(train_data, feature_names, n_iter=12, k=5, seed=42):
+    candidates = sample_xgb_param_candidates(n_iter=n_iter, seed=seed)
+    folds = create_stratified_k_folds(train_data, k=k, seed=seed)
+    trial_results = []
+
+    for candidate in candidates:
+        fold_accuracies = []
+        fold_f1_scores = []
+        for fold_index in range(k):
+            validation_indices = set(folds[fold_index])
+            fold_train_rows = [
+                train_data[row_index]
+                for row_index in range(len(train_data))
+                if row_index not in validation_indices
+            ]
+            fold_validation_rows = [train_data[row_index] for row_index in folds[fold_index]]
+            fold_X_train, fold_y_train = extract_xy(fold_train_rows, feature_names)
+            fold_X_validation, fold_y_validation = extract_xy(fold_validation_rows, feature_names)
+            base_score, boosters, learning_rate, _ = train_manual_xgboost(
+                fold_X_train,
+                fold_y_train,
+                feature_names,
+                n_rounds=candidate["n_rounds"],
+                learning_rate=candidate["learning_rate"],
+                max_depth=candidate["max_depth"],
+                reg_lambda=candidate["reg_lambda"],
+                gamma_reg=candidate["gamma_reg"]
+            )
+            fold_predictions, _ = predict_manual_xgboost(
+                fold_X_validation,
+                base_score,
+                boosters,
+                learning_rate
+            )
+            fold_metrics = compute_classification_metrics(fold_y_validation, fold_predictions)
+            fold_accuracies.append(fold_metrics["accuracy"])
+            fold_f1_scores.append(fold_metrics["f1_score"])
+
+        trial_result = candidate.copy()
+        trial_result["cv_accuracy"] = calc_mean(fold_accuracies)
+        trial_result["cv_f1"] = calc_mean(fold_f1_scores)
+        trial_results.append(trial_result)
+
+    return sorted(
+        trial_results,
+        key=lambda result: (result["cv_accuracy"], result["cv_f1"]),
+        reverse=True
+    )
+
+
+def predict_tree_probability_row(tree_node, row):
+    current_node = tree_node
+    while current_node["type"] == "node":
+        if row[current_node["feature"]] <= current_node["threshold"]:
+            current_node = current_node["left"]
+        else:
+            current_node = current_node["right"]
+    class_counts = current_node.get("class_counts", {})
+    total_count = class_counts.get(0, 0) + class_counts.get(1, 0)
+    if total_count == 0:
+        return float(current_node["prediction"])
+    return class_counts.get(1, 0) / total_count
+
+
+def compute_manual_roc_auc(y_true, y_scores):
+    if len(y_true) != len(y_scores) or not y_true:
+        raise ValueError("ROC computation requires equally sized, non-empty labels and scores.")
+    positive_count = sum(1 for label in y_true if label == 1)
+    negative_count = sum(1 for label in y_true if label == 0)
+    if positive_count == 0 or negative_count == 0:
+        raise ValueError("ROC computation requires both target classes.")
+    if any(score < 0.0 or score > 1.0 for score in y_scores):
+        raise ValueError("ROC scores must be probabilities between zero and one.")
+
+    epsilon = 1e-12
+    unique_thresholds = sorted(set(y_scores), reverse=True)
+    thresholds = [1.0 + epsilon] + unique_thresholds + [0.0 - epsilon]
+    roc_points = []
+
+    for threshold in thresholds:
+        true_positive = 0
+        false_positive = 0
+        false_negative = 0
+        true_negative = 0
+        for actual, score in zip(y_true, y_scores):
+            predicted_positive = score >= threshold
+            if actual == 1 and predicted_positive:
+                true_positive += 1
+            elif actual == 0 and predicted_positive:
+                false_positive += 1
+            elif actual == 1:
+                false_negative += 1
+            else:
+                true_negative += 1
+        true_positive_rate = true_positive / (true_positive + false_negative)
+        false_positive_rate = false_positive / (false_positive + true_negative)
+        roc_points.append({
+            "threshold": threshold,
+            "tpr": true_positive_rate,
+            "fpr": false_positive_rate,
+            "youden_j": true_positive_rate - false_positive_rate
+        })
+
+    auc_value = 0.0
+    for point_index in range(1, len(roc_points)):
+        previous_point = roc_points[point_index - 1]
+        current_point = roc_points[point_index]
+        auc_value += (
+            0.5
+            * (current_point["fpr"] - previous_point["fpr"])
+            * (current_point["tpr"] + previous_point["tpr"])
+        )
+
+    best_point = roc_points[0]
+    for point in roc_points:
+        if point["youden_j"] > best_point["youden_j"]:
+            best_point = point
+    return {
+        "auc": auc_value,
+        "optimal_threshold": best_point["threshold"],
+        "optimal_tpr": best_point["tpr"],
+        "optimal_fpr": best_point["fpr"],
+        "optimal_youden_j": best_point["youden_j"],
+        "points": roc_points
+    }
+
+
+def train_manual_svm(X_data, y_data, regularization=0.01, learning_rate=0.1, epochs=800, decay=0.002):
+    if not X_data or len(X_data) != len(y_data):
+        raise ValueError("SVM training requires equally sized, non-empty feature and target lists.")
+    if regularization <= 0:
+        raise ValueError("SVM regularization must be greater than zero.")
+
+    sample_count = len(X_data)
+    feature_count = len(X_data[0])
+    weights = [0.0] * feature_count
+    bias = 0.0
+    loss_history = []
+
+    for epoch in range(epochs):
+        weight_gradient = [regularization * weight for weight in weights]
+        bias_gradient = 0.0
+        for row_index in range(sample_count):
+            signed_target = 1.0 if y_data[row_index] == 1 else -1.0
+            margin = signed_target * (
+                bias + sum(weights[index] * X_data[row_index][index] for index in range(feature_count))
+            )
+            if margin <= 1.0:
+                for feature_index in range(feature_count):
+                    weight_gradient[feature_index] -= (
+                        signed_target * X_data[row_index][feature_index] / sample_count
+                    )
+                bias_gradient -= signed_target / sample_count
+
+        current_learning_rate = learning_rate / (1.0 + decay * epoch)
+        for feature_index in range(feature_count):
+            weights[feature_index] -= current_learning_rate * weight_gradient[feature_index]
+        bias -= current_learning_rate * bias_gradient
+
+        hinge_total = 0.0
+        for row_index in range(sample_count):
+            signed_target = 1.0 if y_data[row_index] == 1 else -1.0
+            margin = signed_target * (
+                bias + sum(weights[index] * X_data[row_index][index] for index in range(feature_count))
+            )
+            hinge_total += max(0.0, 1.0 - margin)
+        weight_penalty = regularization * sum(weight ** 2 for weight in weights) / 2.0
+        loss_history.append(weight_penalty + hinge_total / sample_count)
+
+    training_margins = predict_manual_svm(X_data, weights, bias)[1]
+    support_vector_count = sum(
+        1 for row_index, margin_score in enumerate(training_margins)
+        if (1.0 if y_data[row_index] == 1 else -1.0) * margin_score <= 1.0
+    )
+    return {
+        "weights": weights,
+        "bias": bias,
+        "regularization": regularization,
+        "loss_history": loss_history,
+        "support_vector_count": support_vector_count
+    }
+
+
+def predict_manual_svm(X_data, weights, bias=None, threshold=0.0):
+    if isinstance(weights, dict):
+        model = weights
+        weights = model["weights"]
+        bias = model["bias"]
+    if bias is None:
+        raise ValueError("A bias value is required when passing weights directly.")
+
+    predictions = []
+    margin_scores = []
+    calibrated_probabilities = []
+    for row in X_data:
+        margin = bias + sum(weights[index] * row[index] for index in range(len(weights)))
+        margin_scores.append(margin)
+        predictions.append(1 if margin >= threshold else 0)
+        calibrated_probabilities.append(sigmoid_fn(margin))
+    return predictions, margin_scores, calibrated_probabilities
+
+
 def run_full_pipeline(filepath="data/processed.cleveland.data"):
     raw_rows = load_raw_dataset(filepath)
 
@@ -962,6 +1208,79 @@ def run_full_pipeline(filepath="data/processed.cleveland.data"):
     xgb_te_p, xgb_te_prob = predict_manual_xgboost(X_test, xgb_base, xgb_trees, xgb_lr)
     xgb_tr_m = compute_classification_metrics(y_train, xgb_tr_p)
     xgb_te_m = compute_classification_metrics(y_test, xgb_te_p)
+
+    # 01 Dec: Manual XGBoost Random Search, ROC Analysis, and Soft-Margin SVM
+    xgb_random_search_results = manual_random_search_xgb(
+        train_rows,
+        model_features,
+        n_iter=12,
+        k=5,
+        seed=42
+    )
+    best_xgb_params = xgb_random_search_results[0]
+    tuned_xgb_base, tuned_xgb_trees, tuned_xgb_lr, tuned_xgb_imp = train_manual_xgboost(
+        X_train,
+        y_train,
+        model_features,
+        n_rounds=best_xgb_params["n_rounds"],
+        learning_rate=best_xgb_params["learning_rate"],
+        max_depth=best_xgb_params["max_depth"],
+        reg_lambda=best_xgb_params["reg_lambda"],
+        gamma_reg=best_xgb_params["gamma_reg"]
+    )
+    tuned_xgb = {
+        "base_score": tuned_xgb_base,
+        "boosters": tuned_xgb_trees,
+        "learning_rate": tuned_xgb_lr,
+        "feature_importance": tuned_xgb_imp,
+        "parameters": {
+            "n_rounds": best_xgb_params["n_rounds"],
+            "learning_rate": best_xgb_params["learning_rate"],
+            "max_depth": best_xgb_params["max_depth"],
+            "reg_lambda": best_xgb_params["reg_lambda"],
+            "gamma_reg": best_xgb_params["gamma_reg"]
+        }
+    }
+    tuned_xgb_train_predictions, tuned_xgb_train_probabilities = predict_manual_xgboost(
+        X_train, tuned_xgb_base, tuned_xgb_trees, tuned_xgb_lr
+    )
+    tuned_xgb_test_predictions, tuned_xgb_test_probabilities = predict_manual_xgboost(
+        X_test, tuned_xgb_base, tuned_xgb_trees, tuned_xgb_lr
+    )
+    tuned_xgb_train_metrics = compute_classification_metrics(y_train, tuned_xgb_train_predictions)
+    tuned_xgb_test_metrics = compute_classification_metrics(y_test, tuned_xgb_test_predictions)
+
+    svm_model = train_manual_svm(
+        X_train,
+        y_train,
+        regularization=0.01,
+        learning_rate=0.1,
+        epochs=800,
+        decay=0.002
+    )
+    svm_train_predictions, svm_train_margins, svm_train_probabilities = predict_manual_svm(
+        X_train, svm_model
+    )
+    svm_test_predictions, svm_test_margins, svm_test_probabilities = predict_manual_svm(
+        X_test, svm_model
+    )
+    svm_train_metrics = compute_classification_metrics(y_train, svm_train_predictions)
+    svm_test_metrics = compute_classification_metrics(y_test, svm_test_predictions)
+
+    tuned_dt_test_probabilities = [
+        predict_tree_probability_row(tuned_dt, row)
+        for row in test_rows
+    ]
+    roc_model_scores = {
+        "Logistic Regression": lr_te_prob,
+        "Decision Tree": tuned_dt_test_probabilities,
+        "Random Forest": rf_te_prob,
+        "Tuned XGBoost": tuned_xgb_test_probabilities,
+        "Soft-Margin SVM": svm_test_probabilities
+    }
+    roc_results = {}
+    for model_name, model_scores in roc_model_scores.items():
+        roc_results[model_name] = compute_manual_roc_auc(y_test, model_scores)
 
     # 5-Fold CV across all 4 models
     cv_folds = create_stratified_k_folds(final_cleaned_rows, k=5, seed=42)
@@ -1067,6 +1386,25 @@ def run_full_pipeline(filepath="data/processed.cleveland.data"):
         "xgb_te_m": xgb_te_m,
         "xgb_te_p": xgb_te_p,
         "xgb_te_prob": xgb_te_prob,
+        "xgb_random_search_results": xgb_random_search_results,
+        "best_xgb_params": best_xgb_params,
+        "tuned_xgb_base": tuned_xgb_base,
+        "tuned_xgb_trees": tuned_xgb_trees,
+        "tuned_xgb_lr": tuned_xgb_lr,
+        "tuned_xgb_imp": tuned_xgb_imp,
+        "tuned_xgb": tuned_xgb,
+        "tuned_xgb_train_m": tuned_xgb_train_metrics,
+        "tuned_xgb_test_m": tuned_xgb_test_metrics,
+        "tuned_xgb_test_p": tuned_xgb_test_predictions,
+        "tuned_xgb_test_prob": tuned_xgb_test_probabilities,
+        "svm_model": svm_model,
+        "svm_train_m": svm_train_metrics,
+        "svm_test_m": svm_test_metrics,
+        "svm_train_margins": svm_train_margins,
+        "svm_test_margins": svm_test_margins,
+        "svm_test_prob": svm_test_probabilities,
+        "roc_model_scores": roc_model_scores,
+        "roc_results": roc_results,
         "cv_records": cv_records,
         "fold_rows_summary": fold_rows_summary
     }
@@ -1112,6 +1450,13 @@ def predict_single_patient(raw_input, state):
     dt_path = trace_decision_path(state["tuned_dt"], row_oh)
     rf_preds, rf_probs = predict_random_forest(state["rf_forest"], [row_oh])
     xgb_preds, xgb_probs = predict_manual_xgboost([x_vec], state["xgb_base"], state["xgb_trees"], state["xgb_lr"])
+    tuned_xgb_preds, tuned_xgb_probs = predict_manual_xgboost(
+        [x_vec],
+        state["tuned_xgb"]["base_score"],
+        state["tuned_xgb"]["boosters"],
+        state["tuned_xgb"]["learning_rate"]
+    )
+    svm_preds, svm_margins, svm_probs = predict_manual_svm([x_vec], state["svm_model"])
 
     return {
         "risk_factor": enc["risk_factor"],
@@ -1122,5 +1467,10 @@ def predict_single_patient(raw_input, state):
         "rf_prob": rf_probs[0],
         "rf_pred": rf_preds[0],
         "xgb_prob": xgb_probs[0],
-        "xgb_pred": xgb_preds[0]
+        "xgb_pred": xgb_preds[0],
+        "tuned_xgb_prob": tuned_xgb_probs[0],
+        "tuned_xgb_pred": tuned_xgb_preds[0],
+        "svm_prob": svm_probs[0],
+        "svm_pred": svm_preds[0],
+        "svm_margin": svm_margins[0]
     }
