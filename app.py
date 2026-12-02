@@ -1315,12 +1315,192 @@ if workspace_mode == "📅 Milestone Timeline Explorer":
                 "Their sigmoid-calibrated margins are also included in the ROC comparison."
             )
 
+    elif entry["date"] == "02 Dec 2026":
+        with tab1:
+            render_spatial_card(
+                "Kernel SVM Comparison & Support Vector Distribution",
+                "Compare a linear dual soft-margin model with polynomial and Gaussian RBF kernels using holdout metrics and exact alpha-based support-vector categories."
+            )
+            st.caption(
+                "The linear dual fit is the alpha-based continuation of the 01 Dec primal linear SVM; "
+                "the earlier primal model and its holdout metrics remain available in the prior milestone."
+            )
+            comparison_rows = []
+            for result in state["kernel_svm_comparison"]:
+                comparison_rows.append({
+                    "Model": result["model"],
+                    "Holdout accuracy": "{:.2f}%".format(result["accuracy"] * 100),
+                    "F1-score": "{:.2f}%".format(result["f1_score"] * 100),
+                    "AUC-ROC": "{:.3f}".format(result["auc"]),
+                    "Support vectors": result["support_vectors"],
+                    "Free (0 < alpha < C)": result["free_support_vectors"],
+                    "Bounded (alpha = C)": result["bounded_support_vectors"]
+                })
+            st.dataframe(comparison_rows, hide_index=True)
+
+            support_figure, support_axis = plt.subplots(figsize=(9.5, 4.8))
+            svm_names = [result["model"].replace(" Kernel SVM", "") for result in state["kernel_svm_comparison"]]
+            support_categories = [
+                ("Free support vectors", "free_support_vectors", "#2676A5"),
+                ("Bounded support vectors", "bounded_support_vectors", "#E07A3F")
+            ]
+            bar_width = 0.34
+            for offset_index, (category_label, category_key, category_color) in enumerate(support_categories):
+                category_values = [result[category_key] for result in state["kernel_svm_comparison"]]
+                support_axis.bar(
+                    [index + (offset_index - 0.5) * bar_width for index in range(len(svm_names))],
+                    category_values,
+                    width=bar_width,
+                    color=category_color,
+                    edgecolor="#263238",
+                    linewidth=0.6,
+                    label=category_label
+                )
+            support_axis.set_xticks(range(len(svm_names)))
+            support_axis.set_xticklabels(svm_names)
+            support_axis.set_ylabel("Training support-vector count")
+            support_axis.set_title("Free and Bounded Support Vectors")
+            support_axis.grid(axis="y", color="#DCE3E8", linewidth=0.7)
+            support_axis.legend(frameon=False)
+            support_figure.tight_layout()
+            st.pyplot(support_figure)
+            st.caption(
+                "Total support vectors are the union of free and bounded vectors; free vectors satisfy "
+                "0 < alpha < C, while bounded vectors satisfy alpha = C."
+            )
+
+        with tab2:
+            render_spatial_card(
+                "KD-Tree k-NN Search & Tie-Breaking Inspector",
+                "Inspect exact nearest neighbors, axis-aligned pruning, and inverse-distance tie resolution for a selected holdout patient."
+            )
+            patient_index = st.slider(
+                "Holdout patient index",
+                min_value=0,
+                max_value=len(state["X_test"]) - 1,
+                value=0,
+                key="kd_tree_patient_index"
+            )
+            selected_k = st.slider(
+                "Neighbor count",
+                min_value=1,
+                max_value=min(21, len(state["X_train"])),
+                value=state["knn_optimal_k"],
+                key="kd_tree_neighbor_count"
+            )
+            selected_neighbors = eng.kd_tree_knn_search(
+                state["knn_kd_tree"],
+                state["X_test"][patient_index],
+                selected_k
+            )
+            selected_prediction, selected_vote = eng.predict_manual_knn(
+                [state["X_test"][patient_index]],
+                state["knn_kd_tree"],
+                selected_k
+            )
+            neighbor_rows = [
+                {
+                    "Neighbor rank": rank,
+                    "Training row": neighbor["index"],
+                    "Euclidean distance": round(neighbor["distance"], 5),
+                    "Diagnosis label": neighbor["label"]
+                }
+                for rank, neighbor in enumerate(selected_neighbors, start=1)
+            ]
+            st.dataframe(neighbor_rows, hide_index=True)
+            vote_detail = selected_vote[0]
+            st.write({
+                "Predicted class": selected_prediction[0],
+                "Inverse-distance vote weights": {
+                    str(label): round(weight, 5)
+                    for label, weight in vote_detail["vote_weights"].items()
+                },
+                "Positive vote probability": round(vote_detail["positive_probability"], 4),
+                "Training target": state["y_test"][patient_index]
+            })
+            parity = state["knn_kd_tree_benchmark"]
+            st.success(
+                "Exact KD-Tree/brute-force neighbor parity: {}/{} holdout queries at k={}.".format(
+                    parity["queries_matched"],
+                    parity["queries_checked"],
+                    parity["neighbors_per_query"]
+                )
+            )
+
+        with tab3:
+            render_spatial_card(
+                "Interactive k-NN Elbow Curve Explorer",
+                "Select a candidate k to inspect its five-fold stratified error, variability, and independent holdout error."
+            )
+            elbow_curve = state["knn_optimization"]["curve"]
+            elbow_ks = [point["k"] for point in elbow_curve]
+            optimal_k = state["knn_optimization"]["optimal_k"]
+            inspected_k = st.select_slider(
+                "Inspect candidate k",
+                options=elbow_ks,
+                value=optimal_k,
+                key="knn_elbow_candidate"
+            )
+            inspected_point = next(point for point in elbow_curve if point["k"] == inspected_k)
+            elbow_columns = st.columns(4)
+            elbow_columns[0].metric("Optimal k", str(optimal_k))
+            elbow_columns[1].metric("Selected CV error", "{:.2f}%".format(inspected_point["cv_error_rate"] * 100))
+            elbow_columns[2].metric("CV error std", "{:.2f}%".format(inspected_point["cv_error_std"] * 100))
+            elbow_columns[3].metric("Holdout error", "{:.2f}%".format(inspected_point["test_error_rate"] * 100))
+
+            elbow_figure, elbow_axis = plt.subplots(figsize=(9.5, 5.2))
+            mean_errors = [point["cv_error_rate"] for point in elbow_curve]
+            error_stds = [point["cv_error_std"] for point in elbow_curve]
+            elbow_axis.errorbar(
+                elbow_ks,
+                mean_errors,
+                yerr=error_stds,
+                fmt="-o",
+                color="#2676A5",
+                ecolor="#8BB7D6",
+                capsize=4,
+                linewidth=2,
+                markersize=5,
+                label="Mean 5-fold CV error ± standard deviation"
+            )
+            optimal_point = state["knn_optimization"]["optimal_point"]
+            elbow_axis.scatter(
+                [optimal_k],
+                [optimal_point["cv_error_rate"]],
+                s=110,
+                color="#D64545",
+                edgecolor="#FFFFFF",
+                linewidth=1.2,
+                zorder=4,
+                label="Geometric elbow k* = {}".format(optimal_k)
+            )
+            elbow_axis.annotate(
+                "k* = {}".format(optimal_k),
+                (optimal_k, optimal_point["cv_error_rate"]),
+                xytext=(8, 12),
+                textcoords="offset points",
+                color="#9F2D2D",
+                fontweight="bold"
+            )
+            elbow_axis.set_xlabel("Neighbor count (k)")
+            elbow_axis.set_ylabel("Misclassification error rate")
+            elbow_axis.set_title("Stratified Cross-Validation Elbow Curve")
+            elbow_axis.set_xticks(elbow_ks)
+            elbow_axis.grid(color="#DCE3E8", linewidth=0.7)
+            elbow_axis.legend(frameon=False)
+            elbow_figure.tight_layout()
+            st.pyplot(elbow_figure)
+            st.caption(
+                "The knee is the candidate with maximum perpendicular distance from the endpoint chord; "
+                "equal-distance candidates are resolved by lower fold-to-fold error standard deviation."
+            )
+
 # ---------------------------------------------------------------------------
 # MODE 2: LIVE CLINICAL RISK SIMULATOR (ALL MODELS IN REAL TIME)
 # ---------------------------------------------------------------------------
 else:
     render_spatial_card(
-        "Spatial Clinical Risk Simulator (5 From-Scratch Models Consensus)",
+        "Spatial Clinical Risk Simulator",
         "Adjust patient biomarkers below. Inputs pass through your manual categorical encoder, domain risk_factor calculator, IQR bounds, one-hot expander, and robust scaler in real time.",
         "LIVE INFERENCE ENGINE"
     )
@@ -1354,13 +1534,16 @@ else:
     res = eng.predict_single_patient(patient_payload, state)
 
     st.markdown("### 🧬 Real-Time Multi-Model Consensus")
-    m1, m2, m3, m4, m5, m6 = st.columns(6)
+    m1, m2, m3, m4 = st.columns(4)
     m1.metric("Engineered Risk Factor", f"{res['risk_factor']:.1f} / 100")
     m2.metric("Logistic Regression", "Heart Disease" if res["lr_pred"] == 1 else "No Disease", f"Prob: {res['lr_prob']*100:.1f}%")
     m3.metric("Tuned Decision Tree", "Heart Disease" if res["dt_pred"] == 1 else "No Disease", "Rule Path")
     m4.metric("Random Forest (25T)", "Heart Disease" if res["rf_pred"] == 1 else "No Disease", f"Votes: {res['rf_prob']*100:.1f}%")
+    m5, m6, m7, m8 = st.columns(4)
     m5.metric("XGBoost (35R)", "Heart Disease" if res["xgb_pred"] == 1 else "No Disease", f"Prob: {res['xgb_prob']*100:.1f}%")
     m6.metric("Soft-Margin SVM", "Heart Disease" if res["svm_pred"] == 1 else "No Disease", f"Prob: {res['svm_prob']*100:.1f}%")
+    m7.metric("RBF Kernel SVM", "Heart Disease" if res["rbf_svm_pred"] == 1 else "No Disease", f"Prob: {res['rbf_svm_prob']*100:.1f}%")
+    m8.metric("Optimal k-NN (k={})".format(res["optimal_knn_k"]), "Heart Disease" if res["optimal_knn_pred"] == 1 else "No Disease", f"Vote: {res['optimal_knn_prob']*100:.1f}%")
 
     st.markdown(f'<div class="path-box"><b>Tuned Decision Tree Clinical Trace:</b><br>{res["dt_path"]}</div>', unsafe_allow_html=True)
     st.caption("Soft-Margin SVM signed margin: {:.4f}".format(res["svm_margin"]))

@@ -78,16 +78,20 @@ All model implementations use Python data structures and explicit calculations:
 | **Random Forest** | Bootstrap samples, randomized feature subspaces, multiple decision trees, and majority voting. |
 | **Gradient-Boosted XGBoost** | Sequential shallow trees fitted to logistic-loss gradients and Hessians, with L2 regularization and split-gain penalty. |
 | **Soft-Margin SVM** | Linear classifier optimized with sub-gradient descent on a regularized hinge-loss objective; margins are sigmoid-calibrated for probability-style ranking. |
+| **Polynomial & RBF Kernel SVM** | Dual soft-margin optimization with manual SMO-style alpha updates, hand-built polynomial/RBF Gram matrices, support-vector accounting, and ROC metrics. |
+| **KD-Tree k-NN** | Euclidean nearest-neighbor search with median splitting, bounding-hyperplane pruning, exact brute-force parity checks, and inverse-distance tie-breaking. |
 
 ### Tuning and validation
 
 The validation suite includes:
 
 - Manual stratified five-fold grid search for Decision Tree settings.
+- **Elbow Method Optimization** for k-NN: five-fold stratified evaluation over candidate neighbor counts, holdout error reporting, and geometric knee selection with fold-variance tie-breaking.
 - Deterministic LCG-based random search over XGBoost rounds, learning rate, depth, regularization, and split penalty. Candidate models are ranked by mean cross-validation accuracy and F1-score, then the selected configuration is retrained on the training split.
 - Manual accuracy, precision, recall, F1-score, and confusion-matrix calculations.
 - Manual ROC construction from descending score thresholds, trapezoidal AUC calculation, and Youden's `J = TPR - FPR` operating-threshold selection.
 - Holdout ROC comparisons for Logistic Regression, Decision Tree, Random Forest, tuned XGBoost, and Soft-Margin SVM.
+- Holdout accuracy, F1-score, AUC-ROC, and free/bounded support-vector distributions for linear, polynomial, and RBF dual SVMs.
 
 The threshold comparison makes the sensitivity and false-alarm trade-off explicit: lowering a decision threshold can detect more positive cases while also increasing false positives. A threshold should be selected with the intended clinical context in mind.
 
@@ -97,8 +101,8 @@ The threshold comparison makes the sensitivity and false-alarm trade-off explici
 
 The app has two workspace modes:
 
-- **Milestone Timeline Explorer** — browses the data preparation, diagnostic, visualization, model, tuning, and validation views, including interactive charts and model comparisons.
-- **Live Clinical Risk Simulator** — accepts the Cleveland clinical attributes, applies the fitted preprocessing and scaling steps, and shows predictions from Logistic Regression, the tuned Decision Tree, Random Forest, XGBoost, and Soft-Margin SVM. The simulator also displays the engineered risk factor, model probabilities or votes where available, a Decision Tree path, and the SVM signed margin.
+- **Milestone Timeline Explorer** — browses the data preparation, diagnostic, visualization, model, tuning, and validation views, including interactive charts and comparisons for kernel SVMs, KD-Tree k-NN, and the k-NN elbow curve.
+- **Live Clinical Risk Simulator** — accepts the Cleveland clinical attributes, applies the fitted preprocessing and scaling steps, and shows predictions from Logistic Regression, the tuned Decision Tree, Random Forest, XGBoost, Soft-Margin SVM, RBF Kernel SVM, and the elbow-selected k-NN model. The simulator also displays the engineered risk factor, model probabilities or votes where available, a Decision Tree path, and SVM signed margins.
 
 This project is an educational and analytical demonstration, not a medical device. Its predictions are not a substitute for professional medical assessment.
 

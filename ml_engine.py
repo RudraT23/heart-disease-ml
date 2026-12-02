@@ -141,6 +141,15 @@ DATE_CATALOG = [
             "Multi-Model ROC and Threshold Analysis",
             "Soft-Margin SVM Diagnostics"
         ]
+    },
+    {
+        "date": "02 Dec 2026",
+        "phase": "Phase 13 · Kernelized SVMs, KD-Tree k-NN & Elbow Optimization",
+        "tasks": [
+            "Kernel SVM Comparison & Support Vector Distribution",
+            "KD-Tree k-NN Search & Tie-Breaking Inspector",
+            "Interactive k-NN Elbow Curve Explorer"
+        ]
     }
 ]
 
@@ -1128,6 +1137,432 @@ def predict_manual_svm(X_data, weights, bias=None, threshold=0.0):
     return predictions, margin_scores, calibrated_probabilities
 
 
+def calc_kernel_value(x_row, z_row, kernel="rbf", gamma_value=None, coef0=1.0, degree=2):
+    if len(x_row) != len(z_row):
+        raise ValueError("Kernel vectors must have matching feature dimensions.")
+    if not x_row:
+        raise ValueError("Kernel vectors must contain at least one feature.")
+    gamma_value = 1.0 / len(x_row) if gamma_value is None else float(gamma_value)
+    if gamma_value <= 0:
+        raise ValueError("Kernel gamma must be greater than zero.")
+    if kernel == "linear":
+        return sum(x_value * z_value for x_value, z_value in zip(x_row, z_row))
+    if kernel == "poly":
+        if degree < 1:
+            raise ValueError("Polynomial kernel degree must be at least one.")
+        return (gamma_value * sum(x_value * z_value for x_value, z_value in zip(x_row, z_row)) + coef0) ** degree
+    if kernel == "rbf":
+        squared_distance = sum((x_value - z_value) ** 2 for x_value, z_value in zip(x_row, z_row))
+        return exp(-gamma_value * squared_distance)
+    raise ValueError("Kernel must be 'linear', 'poly', or 'rbf'.")
+
+
+def train_manual_kernel_svm(
+    X_data,
+    y_data,
+    kernel="rbf",
+    C=1.0,
+    gamma_value=None,
+    coef0=1.0,
+    degree=2,
+    tolerance=0.001,
+    alpha_tolerance=1e-6,
+    max_passes=12,
+    max_iterations=8000
+):
+    if not X_data or len(X_data) != len(y_data):
+        raise ValueError("Kernel SVM training requires equally sized, non-empty feature and target lists.")
+    if any(len(row) != len(X_data[0]) for row in X_data):
+        raise ValueError("Kernel SVM feature rows must have consistent dimensions.")
+    if len(set(y_data)) != 2 or any(label not in (0, 1) for label in y_data):
+        raise ValueError("Kernel SVM training requires both binary target classes, encoded as zero and one.")
+    if C <= 0 or tolerance <= 0 or max_passes < 1 or max_iterations < 1:
+        raise ValueError("C, tolerance, max_passes, and max_iterations must be positive.")
+
+    sample_count = len(X_data)
+    gamma_value = 1.0 / len(X_data[0]) if gamma_value is None else float(gamma_value)
+    signed_labels = [1.0 if label == 1 else -1.0 for label in y_data]
+    gram_matrix = [
+        [
+            calc_kernel_value(
+                X_data[row_index],
+                X_data[column_index],
+                kernel=kernel,
+                gamma_value=gamma_value,
+                coef0=coef0,
+                degree=degree
+            )
+            for column_index in range(sample_count)
+        ]
+        for row_index in range(sample_count)
+    ]
+
+    alphas = [0.0] * sample_count
+    decision_values = [0.0] * sample_count
+    bias = 0.0
+    passes_without_change = 0
+    iteration = 0
+
+    while passes_without_change < max_passes and iteration < max_iterations:
+        changed_count = 0
+        for first_index in range(sample_count):
+            first_error = decision_values[first_index] - signed_labels[first_index]
+            first_alpha = alphas[first_index]
+            violates_lower = signed_labels[first_index] * first_error < -tolerance and first_alpha < C - alpha_tolerance
+            violates_upper = signed_labels[first_index] * first_error > tolerance and first_alpha > alpha_tolerance
+            if not (violates_lower or violates_upper):
+                continue
+
+            second_index = max(
+                (index for index in range(sample_count) if index != first_index),
+                key=lambda index: abs(first_error - (decision_values[index] - signed_labels[index]))
+            )
+            second_error = decision_values[second_index] - signed_labels[second_index]
+            second_alpha = alphas[second_index]
+            if signed_labels[first_index] != signed_labels[second_index]:
+                lower_bound = max(0.0, second_alpha - first_alpha)
+                upper_bound = min(C, C + second_alpha - first_alpha)
+            else:
+                lower_bound = max(0.0, first_alpha + second_alpha - C)
+                upper_bound = min(C, first_alpha + second_alpha)
+            if upper_bound - lower_bound <= alpha_tolerance:
+                continue
+
+            eta = (
+                2.0 * gram_matrix[first_index][second_index]
+                - gram_matrix[first_index][first_index]
+                - gram_matrix[second_index][second_index]
+            )
+            if eta >= -1e-15:
+                continue
+            updated_second_alpha = second_alpha - (
+                signed_labels[second_index] * (first_error - second_error) / eta
+            )
+            updated_second_alpha = min(upper_bound, max(lower_bound, updated_second_alpha))
+            if abs(updated_second_alpha - second_alpha) < alpha_tolerance:
+                continue
+
+            updated_first_alpha = first_alpha + (
+                signed_labels[first_index] * signed_labels[second_index]
+                * (second_alpha - updated_second_alpha)
+            )
+            previous_bias = bias
+            first_bias = (
+                bias - first_error
+                - signed_labels[first_index] * (updated_first_alpha - first_alpha)
+                * gram_matrix[first_index][first_index]
+                - signed_labels[second_index] * (updated_second_alpha - second_alpha)
+                * gram_matrix[first_index][second_index]
+            )
+            second_bias = (
+                bias - second_error
+                - signed_labels[first_index] * (updated_first_alpha - first_alpha)
+                * gram_matrix[first_index][second_index]
+                - signed_labels[second_index] * (updated_second_alpha - second_alpha)
+                * gram_matrix[second_index][second_index]
+            )
+            if alpha_tolerance < updated_first_alpha < C - alpha_tolerance:
+                bias = first_bias
+            elif alpha_tolerance < updated_second_alpha < C - alpha_tolerance:
+                bias = second_bias
+            else:
+                bias = (first_bias + second_bias) / 2.0
+
+            first_delta = signed_labels[first_index] * (updated_first_alpha - first_alpha)
+            second_delta = signed_labels[second_index] * (updated_second_alpha - second_alpha)
+            alphas[first_index] = updated_first_alpha
+            alphas[second_index] = updated_second_alpha
+            bias_delta = bias - previous_bias
+            for row_index in range(sample_count):
+                decision_values[row_index] += (
+                    first_delta * gram_matrix[row_index][first_index]
+                    + second_delta * gram_matrix[row_index][second_index]
+                    + bias_delta
+                )
+            changed_count += 1
+
+        iteration += 1
+        passes_without_change = passes_without_change + 1 if changed_count == 0 else 0
+
+    support_indices = [
+        index for index, alpha_value in enumerate(alphas)
+        if alpha_value > alpha_tolerance
+    ]
+    free_support_indices = [
+        index for index, alpha_value in enumerate(alphas)
+        if alpha_tolerance < alpha_value < C - alpha_tolerance
+    ]
+    bounded_support_indices = [
+        index for index, alpha_value in enumerate(alphas)
+        if alpha_value >= C - alpha_tolerance
+    ]
+    return {
+        "kernel": kernel,
+        "C": C,
+        "gamma": gamma_value,
+        "coef0": coef0,
+        "degree": degree,
+        "alphas": alphas,
+        "support_indices": support_indices,
+        "free_support_indices": free_support_indices,
+        "bounded_support_indices": bounded_support_indices,
+        "support_vector_count": len(support_indices),
+        "free_support_vector_count": len(free_support_indices),
+        "bounded_support_vector_count": len(bounded_support_indices),
+        "support_vectors": [X_data[index][:] for index in support_indices],
+        "support_labels": [signed_labels[index] for index in support_indices],
+        "support_alphas": [alphas[index] for index in support_indices],
+        "bias": bias,
+        "iterations": iteration,
+        "converged": passes_without_change >= max_passes
+    }
+
+
+def predict_manual_kernel_svm(X_data, model, threshold=0.0):
+    predictions = []
+    margin_scores = []
+    calibrated_probabilities = []
+    for row in X_data:
+        margin = model["bias"]
+        for support_vector, signed_label, alpha_value in zip(
+            model["support_vectors"], model["support_labels"], model["support_alphas"]
+        ):
+            margin += alpha_value * signed_label * calc_kernel_value(
+                support_vector,
+                row,
+                kernel=model["kernel"],
+                gamma_value=model["gamma"],
+                coef0=model["coef0"],
+                degree=model["degree"]
+            )
+        margin_scores.append(margin)
+        predictions.append(1 if margin >= threshold else 0)
+        calibrated_probabilities.append(sigmoid_fn(margin))
+    return predictions, margin_scores, calibrated_probabilities
+
+
+def calc_euclidean_distance(first_row, second_row):
+    if len(first_row) != len(second_row):
+        raise ValueError("Distance vectors must have matching feature dimensions.")
+    return sqrt(sum((first_row[index] - second_row[index]) ** 2 for index in range(len(first_row))))
+
+
+def build_kd_tree(X_data, y_data=None):
+    if not X_data:
+        raise ValueError("KD-Tree construction requires at least one feature row.")
+    if any(len(row) != len(X_data[0]) for row in X_data):
+        raise ValueError("KD-Tree feature rows must have consistent dimensions.")
+    if y_data is not None and len(X_data) != len(y_data):
+        raise ValueError("KD-Tree feature and target lists must have matching lengths.")
+    if not X_data[0]:
+        raise ValueError("KD-Tree feature rows must contain at least one feature.")
+
+    indexed_rows = [
+        (index, row[:], y_data[index] if y_data is not None else None)
+        for index, row in enumerate(X_data)
+    ]
+    dimensions = len(X_data[0])
+
+    def build_node(items, depth):
+        if not items:
+            return None
+        axis = depth % dimensions
+        ordered_items = sorted(items, key=lambda item: (item[1][axis], item[0]))
+        median_position = len(ordered_items) // 2
+        sample_index, point, label = ordered_items[median_position]
+        return {
+            "index": sample_index,
+            "point": point,
+            "label": label,
+            "axis": axis,
+            "left": build_node(ordered_items[:median_position], depth + 1),
+            "right": build_node(ordered_items[median_position + 1:], depth + 1)
+        }
+
+    return {"root": build_node(indexed_rows, 0), "dimensions": dimensions, "size": len(X_data)}
+
+
+def kd_tree_knn_search(tree, query_row, k):
+    if tree is None or tree.get("root") is None:
+        raise ValueError("KD-Tree search requires a populated tree.")
+    if len(query_row) != tree["dimensions"]:
+        raise ValueError("KD-Tree query must match the indexed feature dimensions.")
+    if k < 1:
+        raise ValueError("k must be at least one.")
+    neighbor_limit = min(int(k), tree["size"])
+    best_neighbors = []
+
+    def visit(node):
+        if node is None:
+            return
+        axis = node["axis"]
+        axis_delta = query_row[axis] - node["point"][axis]
+        near_node = node["left"] if axis_delta <= 0.0 else node["right"]
+        far_node = node["right"] if axis_delta <= 0.0 else node["left"]
+        visit(near_node)
+
+        candidate = {
+            "index": node["index"],
+            "distance": calc_euclidean_distance(query_row, node["point"]),
+            "label": node["label"]
+        }
+        best_neighbors.append(candidate)
+        best_neighbors.sort(key=lambda neighbor: (neighbor["distance"], neighbor["index"]))
+        if len(best_neighbors) > neighbor_limit:
+            best_neighbors.pop()
+
+        if len(best_neighbors) < neighbor_limit or abs(axis_delta) <= best_neighbors[-1]["distance"]:
+            visit(far_node)
+
+    visit(tree["root"])
+    return best_neighbors
+
+
+def predict_manual_knn(X_query, tree, k, epsilon=1e-12):
+    predictions = []
+    vote_details = []
+    for query_row in X_query:
+        neighbors = kd_tree_knn_search(tree, query_row, k)
+        vote_counts = {}
+        vote_weights = {}
+        for neighbor in neighbors:
+            label = neighbor["label"]
+            vote_counts[label] = vote_counts.get(label, 0) + 1
+            vote_weights[label] = vote_weights.get(label, 0.0) + 1.0 / (neighbor["distance"] + epsilon)
+        highest_count = max(vote_counts.values())
+        tied_labels = [label for label, count in vote_counts.items() if count == highest_count]
+        if len(tied_labels) == 1:
+            prediction = tied_labels[0]
+        else:
+            highest_weight = max(vote_weights[label] for label in tied_labels)
+            weighted_winners = [
+                label for label in tied_labels
+                if abs(vote_weights[label] - highest_weight) <= epsilon
+            ]
+            prediction = weighted_winners[0] if len(weighted_winners) == 1 else neighbors[0]["label"]
+        total_weight = sum(vote_weights.values())
+        vote_details.append({
+            "neighbors": neighbors,
+            "vote_counts": vote_counts,
+            "vote_weights": vote_weights,
+            "positive_probability": vote_weights.get(1, 0.0) / total_weight if total_weight else 0.0,
+            "prediction": prediction
+        })
+        predictions.append(prediction)
+    return predictions, vote_details
+
+
+def optimize_manual_knn(train_rows, test_rows, feature_names, candidate_ks=None, k_folds=5, seed=42):
+    if not train_rows or not test_rows:
+        raise ValueError("k-NN optimization requires non-empty training and holdout rows.")
+    if not feature_names:
+        raise ValueError("k-NN optimization requires at least one feature.")
+    candidate_ks = candidate_ks or [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21]
+    candidate_ks = sorted(set(int(value) for value in candidate_ks))
+    if not candidate_ks or candidate_ks[0] < 1:
+        raise ValueError("Candidate k values must be positive integers.")
+    if k_folds < 2:
+        raise ValueError("Stratified cross-validation requires at least two folds.")
+
+    folds = create_stratified_k_folds(train_rows, k=k_folds, seed=seed)
+    fold_errors = {candidate_k: [] for candidate_k in candidate_ks}
+    largest_k = candidate_ks[-1]
+    for fold_indices in folds:
+        validation_index_set = set(fold_indices)
+        fold_train_rows = [
+            train_rows[index] for index in range(len(train_rows))
+            if index not in validation_index_set
+        ]
+        fold_validation_rows = [train_rows[index] for index in fold_indices]
+        fold_X_train, fold_y_train = extract_xy(fold_train_rows, feature_names)
+        fold_X_validation, fold_y_validation = extract_xy(fold_validation_rows, feature_names)
+        fold_tree = build_kd_tree(fold_X_train, fold_y_train)
+        fold_predictions_by_k = {candidate_k: [] for candidate_k in candidate_ks}
+        for validation_row in fold_X_validation:
+            max_neighbors = kd_tree_knn_search(fold_tree, validation_row, largest_k)
+            for candidate_k in candidate_ks:
+                neighbor_subset = max_neighbors[:candidate_k]
+                vote_counts = {}
+                vote_weights = {}
+                for neighbor in neighbor_subset:
+                    label = neighbor["label"]
+                    vote_counts[label] = vote_counts.get(label, 0) + 1
+                    vote_weights[label] = vote_weights.get(label, 0.0) + 1.0 / (neighbor["distance"] + 1e-12)
+                largest_count = max(vote_counts.values())
+                tied = [label for label, count in vote_counts.items() if count == largest_count]
+                if len(tied) == 1:
+                    predicted_label = tied[0]
+                else:
+                    largest_weight = max(vote_weights[label] for label in tied)
+                    weighted_tied = [
+                        label for label in tied
+                        if abs(vote_weights[label] - largest_weight) <= 1e-12
+                    ]
+                    predicted_label = weighted_tied[0] if len(weighted_tied) == 1 else neighbor_subset[0]["label"]
+                fold_predictions_by_k[candidate_k].append(predicted_label)
+        for candidate_k in candidate_ks:
+            fold_metrics = compute_classification_metrics(
+                fold_y_validation,
+                fold_predictions_by_k[candidate_k]
+            )
+            fold_errors[candidate_k].append(1.0 - fold_metrics["accuracy"])
+
+    X_train, y_train = extract_xy(train_rows, feature_names)
+    X_test, y_test = extract_xy(test_rows, feature_names)
+    holdout_tree = build_kd_tree(X_train, y_train)
+    curve = []
+    for candidate_k in candidate_ks:
+        test_predictions, _ = predict_manual_knn(X_test, holdout_tree, candidate_k)
+        test_metrics = compute_classification_metrics(y_test, test_predictions)
+        error_values = fold_errors[candidate_k]
+        curve.append({
+            "k": candidate_k,
+            "cv_error_rate": calc_mean(error_values),
+            "cv_error_std": calc_std(error_values),
+            "fold_errors": error_values,
+            "test_accuracy": test_metrics["accuracy"],
+            "test_error_rate": 1.0 - test_metrics["accuracy"],
+            "test_metrics": test_metrics
+        })
+
+    first_point, last_point = curve[0], curve[-1]
+    line_dx = last_point["k"] - first_point["k"]
+    line_dy = last_point["cv_error_rate"] - first_point["cv_error_rate"]
+    line_length = sqrt(line_dx ** 2 + line_dy ** 2)
+    for point in curve:
+        if line_length:
+            point["elbow_distance"] = abs(
+                line_dy * point["k"]
+                - line_dx * point["cv_error_rate"]
+                + last_point["k"] * first_point["cv_error_rate"]
+                - last_point["cv_error_rate"] * first_point["k"]
+            ) / line_length
+        else:
+            point["elbow_distance"] = 0.0
+
+    max_distance = max(point["elbow_distance"] for point in curve)
+    tie_tolerance = max(1e-12, abs(max_distance) * 1e-9)
+    elbow_candidates = [
+        point for point in curve
+        if max_distance - point["elbow_distance"] <= tie_tolerance
+    ]
+    selected_point = min(
+        elbow_candidates,
+        key=lambda point: (point["cv_error_std"], point["k"])
+    )
+    return {
+        "candidate_ks": candidate_ks,
+        "curve": curve,
+        "optimal_k": selected_point["k"],
+        "optimal_point": selected_point,
+        "folds": folds,
+        "holdout_tree": holdout_tree,
+        "holdout_predictions": predict_manual_knn(
+            X_test, holdout_tree, selected_point["k"]
+        )[0]
+    }
+
+
 def run_full_pipeline(filepath="data/processed.cleveland.data"):
     raw_rows = load_raw_dataset(filepath)
 
@@ -1267,6 +1702,97 @@ def run_full_pipeline(filepath="data/processed.cleveland.data"):
     svm_train_metrics = compute_classification_metrics(y_train, svm_train_predictions)
     svm_test_metrics = compute_classification_metrics(y_test, svm_test_predictions)
 
+    # 02 Dec: Kernel SVM comparison, KD-Tree k-NN, and geometric elbow selection
+    kernel_svm_models = {}
+    kernel_svm_comparison = []
+    kernel_svm_test_predictions = {}
+    kernel_svm_test_margins = {}
+    kernel_svm_test_probabilities = {}
+    kernel_svm_roc_results = {}
+    for model_name, kernel_name, kernel_options in [
+        ("Linear Soft-Margin SVM", "linear", {}),
+        ("Polynomial Kernel SVM", "poly", {"degree": 2, "coef0": 1.0}),
+        ("RBF Kernel SVM", "rbf", {})
+    ]:
+        kernel_model = train_manual_kernel_svm(
+            X_train,
+            y_train,
+            kernel=kernel_name,
+            C=1.0,
+            gamma_value=1.0 / len(model_features),
+            **kernel_options
+        )
+        kernel_test_predictions, kernel_test_margins, kernel_test_probabilities = predict_manual_kernel_svm(
+            X_test, kernel_model
+        )
+        kernel_test_metrics = compute_classification_metrics(y_test, kernel_test_predictions)
+        kernel_roc = compute_manual_roc_auc(y_test, kernel_test_probabilities)
+        kernel_svm_models[kernel_name] = kernel_model
+        kernel_svm_test_predictions[kernel_name] = kernel_test_predictions
+        kernel_svm_test_margins[kernel_name] = kernel_test_margins
+        kernel_svm_test_probabilities[kernel_name] = kernel_test_probabilities
+        kernel_svm_roc_results[kernel_name] = kernel_roc
+        kernel_svm_comparison.append({
+            "model": model_name,
+            "kernel": kernel_name,
+            "accuracy": kernel_test_metrics["accuracy"],
+            "f1_score": kernel_test_metrics["f1_score"],
+            "auc": kernel_roc["auc"],
+            "support_vectors": kernel_model["support_vector_count"],
+            "free_support_vectors": kernel_model["free_support_vector_count"],
+            "bounded_support_vectors": kernel_model["bounded_support_vector_count"],
+            "test_metrics": kernel_test_metrics,
+            "roc": kernel_roc
+        })
+
+    knn_optimization = optimize_manual_knn(
+        train_rows,
+        test_rows,
+        model_features,
+        candidate_ks=[1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21],
+        k_folds=5,
+        seed=42
+    )
+    knn_kd_tree = knn_optimization["holdout_tree"]
+    knn_test_predictions, knn_test_vote_details = predict_manual_knn(
+        X_test,
+        knn_kd_tree,
+        knn_optimization["optimal_k"]
+    )
+    knn_test_metrics = compute_classification_metrics(y_test, knn_test_predictions)
+    knn_test_probabilities = [
+        detail["positive_probability"] for detail in knn_test_vote_details
+    ]
+
+    knn_parity_k = min(21, len(X_train))
+    knn_parity_matches = 0
+    for query_row in X_test:
+        tree_neighbors = kd_tree_knn_search(knn_kd_tree, query_row, knn_parity_k)
+        brute_force_neighbors = sorted(
+            [
+                {
+                    "index": train_index,
+                    "distance": calc_euclidean_distance(query_row, train_row),
+                    "label": y_train[train_index]
+                }
+                for train_index, train_row in enumerate(X_train)
+            ],
+            key=lambda neighbor: (neighbor["distance"], neighbor["index"])
+        )[:knn_parity_k]
+        tree_signature = [(item["index"], item["distance"]) for item in tree_neighbors]
+        brute_force_signature = [
+            (item["index"], item["distance"]) for item in brute_force_neighbors
+        ]
+        if tree_signature != brute_force_signature:
+            raise RuntimeError("KD-Tree nearest-neighbor results did not match brute-force search.")
+        knn_parity_matches += 1
+    knn_kd_tree_benchmark = {
+        "queries_checked": len(X_test),
+        "queries_matched": knn_parity_matches,
+        "neighbors_per_query": knn_parity_k,
+        "exact_parity": knn_parity_matches == len(X_test)
+    }
+
     tuned_dt_test_probabilities = [
         predict_tree_probability_row(tuned_dt, row)
         for row in test_rows
@@ -1403,6 +1929,21 @@ def run_full_pipeline(filepath="data/processed.cleveland.data"):
         "svm_train_margins": svm_train_margins,
         "svm_test_margins": svm_test_margins,
         "svm_test_prob": svm_test_probabilities,
+        "kernel_svm_models": kernel_svm_models,
+        "kernel_svm_comparison": kernel_svm_comparison,
+        "kernel_svm_test_predictions": kernel_svm_test_predictions,
+        "kernel_svm_test_margins": kernel_svm_test_margins,
+        "kernel_svm_test_probabilities": kernel_svm_test_probabilities,
+        "kernel_svm_roc_results": kernel_svm_roc_results,
+        "linear_svm_reference_metrics": svm_test_metrics,
+        "knn_optimization": knn_optimization,
+        "knn_optimal_k": knn_optimization["optimal_k"],
+        "knn_kd_tree": knn_kd_tree,
+        "knn_test_predictions": knn_test_predictions,
+        "knn_test_vote_details": knn_test_vote_details,
+        "knn_test_probabilities": knn_test_probabilities,
+        "knn_test_metrics": knn_test_metrics,
+        "knn_kd_tree_benchmark": knn_kd_tree_benchmark,
         "roc_model_scores": roc_model_scores,
         "roc_results": roc_results,
         "cv_records": cv_records,
@@ -1457,6 +1998,14 @@ def predict_single_patient(raw_input, state):
         state["tuned_xgb"]["learning_rate"]
     )
     svm_preds, svm_margins, svm_probs = predict_manual_svm([x_vec], state["svm_model"])
+    rbf_svm_preds, rbf_svm_margins, rbf_svm_probs = predict_manual_kernel_svm(
+        [x_vec], state["kernel_svm_models"]["rbf"]
+    )
+    knn_preds, knn_vote_details = predict_manual_knn(
+        [x_vec],
+        state["knn_kd_tree"],
+        state["knn_optimal_k"]
+    )
 
     return {
         "risk_factor": enc["risk_factor"],
@@ -1472,5 +2021,12 @@ def predict_single_patient(raw_input, state):
         "tuned_xgb_pred": tuned_xgb_preds[0],
         "svm_prob": svm_probs[0],
         "svm_pred": svm_preds[0],
-        "svm_margin": svm_margins[0]
+        "svm_margin": svm_margins[0],
+        "rbf_svm_prob": rbf_svm_probs[0],
+        "rbf_svm_pred": rbf_svm_preds[0],
+        "rbf_svm_margin": rbf_svm_margins[0],
+        "optimal_knn_prob": knn_vote_details[0]["positive_probability"],
+        "optimal_knn_pred": knn_preds[0],
+        "optimal_knn_k": state["knn_optimal_k"],
+        "optimal_knn_vote_details": knn_vote_details[0]
     }
