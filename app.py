@@ -1495,6 +1495,244 @@ if workspace_mode == "📅 Milestone Timeline Explorer":
                 "equal-distance candidates are resolved by lower fold-to-fold error standard deviation."
             )
 
+    elif entry["date"] == "03 Dec 2026":
+        with tab1:
+            render_spatial_card(
+                "SVM vs. k-NN vs. Decision Tree Trade-Off & 2D Boundary Visualizer",
+                "Compare holdout classification metrics and measured inference latency, then inspect each model's learned regions on the two most discriminative clinical features."
+            )
+            tradeoff_rows = [
+                {
+                    "Model": result["model"],
+                    "Accuracy": "{:.2f}%".format(result["accuracy"] * 100),
+                    "Precision": "{:.2f}%".format(result["precision"] * 100),
+                    "Recall": "{:.2f}%".format(result["recall"] * 100),
+                    "Specificity": "{:.2f}%".format(result["specificity"] * 100),
+                    "F1-score": "{:.2f}%".format(result["f1_score"] * 100),
+                    "Latency per row": "{:.1f} µs".format(result["inference_microseconds_per_row"]),
+                    "Interpretability": result["interpretability"]
+                }
+                for result in state["model_tradeoff_comparison"]
+            ]
+            st.dataframe(tradeoff_rows, hide_index=True)
+            st.caption(
+                "Latency is a single-process wall-clock measurement over the holdout batch; it is descriptive, "
+                "not a hardware-independent benchmark."
+            )
+
+            boundary = state["boundary_analysis_2d"]
+            st.caption(
+                "Clinical feature projection: {} × {}. The feature pair is selected by standardized "
+                "between-class mean separation from the fitted training split.".format(
+                    boundary["features"][0], boundary["features"][1]
+                )
+            )
+            boundary_figure, boundary_axes = plt.subplots(1, 3, figsize=(16, 5.2), sharex=True, sharey=True)
+            boundary_titles = [
+                ("RBF Kernel SVM", "RBF Kernel SVM"),
+                ("Optimal KD-Tree k-NN", "Optimal KD-Tree k-NN (k={})".format(state["knn_optimal_k"])),
+                ("CART Decision Tree", "CART Decision Tree")
+            ]
+            for axis, (result_key, title) in zip(boundary_axes, boundary_titles):
+                axis.contourf(
+                    boundary["x_grid"],
+                    boundary["y_grid"],
+                    boundary["grid_predictions"][result_key],
+                    levels=[-0.5, 0.5, 1.5],
+                    colors=["#DCEBFA", "#FBE3DF"],
+                    alpha=0.78
+                )
+                if result_key == "RBF Kernel SVM":
+                    axis.contour(
+                        boundary["x_grid"],
+                        boundary["y_grid"],
+                        boundary["svm_margin_grid"],
+                        levels=[-1.0, 0.0, 1.0],
+                        colors=["#64748B", "#172554", "#64748B"],
+                        linestyles=["--", "-", "--"],
+                        linewidths=[1.0, 1.8, 1.0]
+                    )
+                axis.scatter(
+                    [point[0] for point in boundary["training_points"]],
+                    [point[1] for point in boundary["training_points"]],
+                    c=["#D64545" if label == 1 else "#2676A5" for label in boundary["training_targets"]],
+                    s=18,
+                    alpha=0.72,
+                    edgecolors="#FFFFFF",
+                    linewidths=0.35
+                )
+                axis.set_title(title)
+                axis.set_xlabel(boundary["features"][0])
+                axis.grid(color="#FFFFFF", linewidth=0.45, alpha=0.7)
+            boundary_axes[0].set_ylabel(boundary["features"][1])
+            boundary_figure.suptitle("Two-Dimensional Decision Regions and SVM Margins")
+            boundary_figure.tight_layout()
+            st.pyplot(boundary_figure)
+            st.caption(
+                "Blue and coral regions show predicted classes; points are training observations. "
+                "The SVM panel also shows the decision contour and ±1 margin contours. Projection is for diagnosis, "
+                "while the comparison table evaluates each full-feature model."
+            )
+
+        with tab2:
+            render_spatial_card(
+                "BatchNorm & Dropout MLP Training Diagnostics",
+                "Compare a plain MLP with a regularized network using custom mini-batch gradients, running normalization statistics, deterministic inverted dropout, and holdout generalization."
+            )
+            diagnostics = state["mlp_diagnostics"]
+            diagnostic_rows = []
+            for model_name, result in diagnostics.items():
+                diagnostic_rows.append({
+                    "Model": model_name,
+                    "Training accuracy": "{:.2f}%".format(result["train_metrics"]["accuracy"] * 100),
+                    "Holdout accuracy": "{:.2f}%".format(result["test_metrics"]["accuracy"] * 100),
+                    "Holdout F1-score": "{:.2f}%".format(result["test_metrics"]["f1_score"] * 100),
+                    "Train − holdout gap": "{:.2f} pp".format(result["generalization_gap"] * 100),
+                    "Final training loss": "{:.4f}".format(result["model"]["loss_history"][-1]),
+                    "Dropout": "{:.2f}".format(result["model"]["dropout_rate"]),
+                    "BatchNorm": "Enabled" if result["model"]["batch_normalization"] else "Disabled"
+                })
+            st.dataframe(diagnostic_rows, hide_index=True)
+            diagnostic_names = ["Plain MLP", "MLP + BatchNorm + Dropout"]
+            diagnostic_models = [diagnostics[name]["model"] for name in diagnostic_names]
+            diagnostic_figure, diagnostic_axes = plt.subplots(1, 3, figsize=(16, 4.8))
+            for name, model in zip(diagnostic_names, diagnostic_models):
+                diagnostic_axes[0].plot(
+                    range(1, len(model["loss_history"]) + 1),
+                    model["loss_history"],
+                    linewidth=2,
+                    label=name
+                )
+                diagnostic_axes[1].plot(
+                    range(1, len(model["activation_variance_history"]) + 1),
+                    model["activation_variance_history"],
+                    linewidth=1.8,
+                    label=name
+                )
+            diagnostic_axes[0].set_title("Mini-Batch BCE Loss")
+            diagnostic_axes[0].set_xlabel("Epoch")
+            diagnostic_axes[0].set_ylabel("Binary cross-entropy")
+            diagnostic_axes[0].grid(color="#DCE3E8", linewidth=0.7)
+            diagnostic_axes[0].legend(frameon=False)
+            diagnostic_axes[1].set_title("Hidden Activation Variance")
+            diagnostic_axes[1].set_xlabel("Epoch")
+            diagnostic_axes[1].set_ylabel("Mean variance")
+            diagnostic_axes[1].grid(color="#DCE3E8", linewidth=0.7)
+
+            regularized_model = diagnostics["MLP + BatchNorm + Dropout"]["model"]
+            normalization_variances = [
+                value for value in regularized_model["normalization_variance_history"]
+                if value is not None
+            ]
+            diagnostic_axes[2].plot(
+                range(1, len(normalization_variances) + 1),
+                normalization_variances,
+                color="#0F766E",
+                linewidth=2
+            )
+            diagnostic_axes[2].axhline(1.0, color="#64748B", linestyle="--", linewidth=1.0)
+            diagnostic_axes[2].set_title("BatchNorm Normalized Variance")
+            diagnostic_axes[2].set_xlabel("Epoch")
+            diagnostic_axes[2].set_ylabel("Mean batch variance")
+            diagnostic_axes[2].grid(color="#DCE3E8", linewidth=0.7)
+            diagnostic_figure.tight_layout()
+            st.pyplot(diagnostic_figure)
+            st.caption(
+                "The normalized variance trace is measured before the ReLU activation. "
+                "The Bayesian-tuned regularized network is included in the comparison table."
+            )
+
+        with tab3:
+            render_spatial_card(
+                "Bayesian Architecture Search Explorer",
+                "Inspect the Gaussian-process surrogate and expected-improvement acquisition path across hidden-layer topologies, dropout, learning rates, and mini-batch sizes."
+            )
+            search = state["mlp_bayesian_search"]
+            trajectory = search["trajectory"]
+            selected = search["best_configuration"]
+            st.success(
+                "Selected topology {} · dropout {:.2f} · learning rate {:.3f} · batch size {} "
+                "| 5-fold CV accuracy {:.2f}% · F1 {:.2f}%".format(
+                    selected["hidden_layers"],
+                    selected["dropout_rate"],
+                    selected["learning_rate"],
+                    selected["batch_size"],
+                    search["best_cv_accuracy"] * 100,
+                    search["best_cv_f1_score"] * 100
+                )
+            )
+            trajectory_rows = [
+                {
+                    "Iteration": result["iteration"],
+                    "Search stage": result["phase"],
+                    "Hidden layers": str(result["hidden_layers"]),
+                    "Dropout": "{:.2f}".format(result["dropout_rate"]),
+                    "Learning rate": "{:.3f}".format(result["learning_rate"]),
+                    "Batch size": result["batch_size"],
+                    "Predicted CV accuracy": "{:.2f}%".format(result["predicted_mean"] * 100),
+                    "Predictive std": "{:.2f} pp".format(result["predicted_std"] * 100),
+                    "Expected improvement": "{:.5f}".format(result["expected_improvement"]),
+                    "Observed CV accuracy": "{:.2f}%".format(result["cv_accuracy"] * 100),
+                    "Observed CV F1": "{:.2f}%".format(result["cv_f1_score"] * 100)
+                }
+                for result in trajectory
+            ]
+            st.dataframe(trajectory_rows, hide_index=True)
+            search_figure, search_axes = plt.subplots(1, 2, figsize=(13, 4.8))
+            search_iterations = [result["iteration"] for result in trajectory]
+            search_accuracies = [result["cv_accuracy"] * 100 for result in trajectory]
+            search_stds = [result["predicted_std"] * 100 for result in trajectory]
+            search_axes[0].plot(
+                search_iterations,
+                search_accuracies,
+                color="#2676A5",
+                linewidth=1.6,
+                alpha=0.75
+            )
+            search_axes[0].scatter(
+                search_iterations,
+                search_accuracies,
+                c=["#E07A3F" if result["phase"] == "initial" else "#0F766E" for result in trajectory],
+                s=58,
+                edgecolors="#FFFFFF",
+                linewidths=0.8,
+                zorder=3
+            )
+            search_axes[0].set_title("Observed CV Accuracy by Evaluation")
+            search_axes[0].set_xlabel("Evaluation")
+            search_axes[0].set_ylabel("Five-fold accuracy (%)")
+            search_axes[0].grid(color="#DCE3E8", linewidth=0.7)
+            search_axes[1].errorbar(
+                search_iterations,
+                [result["predicted_mean"] * 100 for result in trajectory],
+                yerr=search_stds,
+                fmt="-o",
+                color="#7C3AED",
+                ecolor="#B8A0E8",
+                capsize=4,
+                linewidth=1.8,
+                label="GP posterior mean ± std"
+            )
+            search_axes[1].plot(
+                search_iterations,
+                search_accuracies,
+                linestyle="--",
+                marker="s",
+                color="#0F766E",
+                label="Observed CV accuracy"
+            )
+            search_axes[1].set_title("Gaussian-Process Search Convergence")
+            search_axes[1].set_xlabel("Evaluation")
+            search_axes[1].set_ylabel("Five-fold accuracy (%)")
+            search_axes[1].grid(color="#DCE3E8", linewidth=0.7)
+            search_axes[1].legend(frameon=False)
+            search_figure.tight_layout()
+            st.pyplot(search_figure)
+            st.caption(
+                "The first four candidates are deterministic initial evaluations; later candidates maximize "
+                "Gaussian-process expected improvement. Each observation uses five stratified folds."
+            )
+
 # ---------------------------------------------------------------------------
 # MODE 2: LIVE CLINICAL RISK SIMULATOR (ALL MODELS IN REAL TIME)
 # ---------------------------------------------------------------------------
@@ -1534,16 +1772,18 @@ else:
     res = eng.predict_single_patient(patient_payload, state)
 
     st.markdown("### 🧬 Real-Time Multi-Model Consensus")
-    m1, m2, m3, m4 = st.columns(4)
+    m1, m2, m3 = st.columns(3)
     m1.metric("Engineered Risk Factor", f"{res['risk_factor']:.1f} / 100")
     m2.metric("Logistic Regression", "Heart Disease" if res["lr_pred"] == 1 else "No Disease", f"Prob: {res['lr_prob']*100:.1f}%")
     m3.metric("Tuned Decision Tree", "Heart Disease" if res["dt_pred"] == 1 else "No Disease", "Rule Path")
+    m4, m5, m6 = st.columns(3)
     m4.metric("Random Forest (25T)", "Heart Disease" if res["rf_pred"] == 1 else "No Disease", f"Votes: {res['rf_prob']*100:.1f}%")
-    m5, m6, m7, m8 = st.columns(4)
     m5.metric("XGBoost (35R)", "Heart Disease" if res["xgb_pred"] == 1 else "No Disease", f"Prob: {res['xgb_prob']*100:.1f}%")
     m6.metric("Soft-Margin SVM", "Heart Disease" if res["svm_pred"] == 1 else "No Disease", f"Prob: {res['svm_prob']*100:.1f}%")
+    m7, m8, m9 = st.columns(3)
     m7.metric("RBF Kernel SVM", "Heart Disease" if res["rbf_svm_pred"] == 1 else "No Disease", f"Prob: {res['rbf_svm_prob']*100:.1f}%")
     m8.metric("Optimal k-NN (k={})".format(res["optimal_knn_k"]), "Heart Disease" if res["optimal_knn_pred"] == 1 else "No Disease", f"Vote: {res['optimal_knn_prob']*100:.1f}%")
+    m9.metric("Regularized Neural Network (MLP)", "Heart Disease" if res["mlp_pred"] == 1 else "No Disease", f"Prob: {res['mlp_prob']*100:.1f}%")
 
     st.markdown(f'<div class="path-box"><b>Tuned Decision Tree Clinical Trace:</b><br>{res["dt_path"]}</div>', unsafe_allow_html=True)
     st.caption("Soft-Margin SVM signed margin: {:.4f}".format(res["svm_margin"]))

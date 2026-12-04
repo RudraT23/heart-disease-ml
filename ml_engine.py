@@ -1,5 +1,6 @@
 ﻿import os
-from math import exp, gamma, log, log1p, log2, pi, sqrt
+from math import erf, exp, gamma, log, log1p, log2, pi, sqrt
+from time import perf_counter
 
 COLUMN_NAMES = [
     "age", "sex", "cp", "trestbps", "chol", "fbs", "restecg",
@@ -149,6 +150,15 @@ DATE_CATALOG = [
             "Kernel SVM Comparison & Support Vector Distribution",
             "KD-Tree k-NN Search & Tie-Breaking Inspector",
             "Interactive k-NN Elbow Curve Explorer"
+        ]
+    },
+    {
+        "date": "03 Dec 2026",
+        "phase": "Phase 14 · Decision Boundaries, BatchNorm/Dropout MLP & Bayesian Architecture Search",
+        "tasks": [
+            "SVM vs. k-NN vs. Decision Tree Trade-Off & 2D Boundary Visualizer",
+            "BatchNorm & Dropout MLP Training Diagnostics",
+            "Bayesian Architecture Search Explorer"
         ]
     }
 ]
@@ -1563,6 +1573,776 @@ def optimize_manual_knn(train_rows, test_rows, feature_names, candidate_ks=None,
     }
 
 
+def analyze_2d_decision_boundaries(train_rows, test_rows, feature_names, knn_k, grid_resolution=28):
+    if not train_rows or not test_rows or len(feature_names) < 2:
+        raise ValueError("Two-dimensional boundary analysis requires non-empty data and at least two features.")
+    if grid_resolution < 8:
+        raise ValueError("Decision-boundary grid resolution must be at least eight.")
+
+    feature_scores = []
+    for feature in feature_names:
+        class_zero = [float(row[feature]) for row in train_rows if int(row["target"]) == 0]
+        class_one = [float(row[feature]) for row in train_rows if int(row["target"]) == 1]
+        mean_zero = calc_mean(class_zero)
+        mean_one = calc_mean(class_one)
+        variance_zero = sum((value - mean_zero) ** 2 for value in class_zero) / max(1, len(class_zero))
+        variance_one = sum((value - mean_one) ** 2 for value in class_one) / max(1, len(class_one))
+        pooled_scale = sqrt((variance_zero + variance_one) / 2.0)
+        score = abs(mean_one - mean_zero) / pooled_scale if pooled_scale else 0.0
+        feature_scores.append((score, feature))
+    selected_features = [
+        feature for _, feature in sorted(feature_scores, key=lambda item: (-item[0], item[1]))[:2]
+    ]
+    x_feature, y_feature = selected_features
+    X_train_full, y_train = extract_xy(train_rows, feature_names)
+    X_test_full, y_test = extract_xy(test_rows, feature_names)
+    feature_indices = [feature_names.index(feature) for feature in selected_features]
+    X_train_2d = [[row[index] for index in feature_indices] for row in X_train_full]
+    X_test_2d = [[row[index] for index in feature_indices] for row in X_test_full]
+    svm_2d = train_manual_kernel_svm(
+        X_train_2d,
+        y_train,
+        kernel="rbf",
+        C=1.0,
+        gamma_value=0.5,
+        max_passes=10,
+        max_iterations=5000
+    )
+    knn_2d = build_kd_tree(X_train_2d, y_train)
+    tree_train_2d = [
+        {x_feature: row[0], y_feature: row[1], "target": label}
+        for row, label in zip(X_train_2d, y_train)
+    ]
+    tree_2d = fit_decision_tree(
+        tree_train_2d,
+        selected_features,
+        max_depth=4,
+        min_samples_split=8,
+        criterion="gini"
+    )
+    x_values = [row[0] for row in X_train_2d]
+    y_values = [row[1] for row in X_train_2d]
+    x_min, x_max = min(x_values), max(x_values)
+    y_min, y_max = min(y_values), max(y_values)
+    x_padding = max((x_max - x_min) * 0.06, 0.05)
+    y_padding = max((y_max - y_min) * 0.06, 0.05)
+    grid_x = [
+        x_min - x_padding + (x_max - x_min + 2.0 * x_padding) * index / (grid_resolution - 1)
+        for index in range(grid_resolution)
+    ]
+    grid_y = [
+        y_min - y_padding + (y_max - y_min + 2.0 * y_padding) * index / (grid_resolution - 1)
+        for index in range(grid_resolution)
+    ]
+    grid_rows = [[x_value, y_value] for y_value in grid_y for x_value in grid_x]
+    svm_grid_predictions, svm_grid_margins, _ = predict_manual_kernel_svm(grid_rows, svm_2d)
+    knn_grid_predictions, _ = predict_manual_knn(grid_rows, knn_2d, knn_k)
+    tree_grid_rows = [
+        {x_feature: point[0], y_feature: point[1]}
+        for point in grid_rows
+    ]
+    tree_grid_predictions = predict_tree_rows(tree_2d, tree_grid_rows)
+    grid_count = grid_resolution
+    grid_predictions = {
+        "RBF Kernel SVM": [
+            svm_grid_predictions[start:start + grid_count]
+            for start in range(0, len(svm_grid_predictions), grid_count)
+        ],
+        "Optimal KD-Tree k-NN": [
+            knn_grid_predictions[start:start + grid_count]
+            for start in range(0, len(knn_grid_predictions), grid_count)
+        ],
+        "CART Decision Tree": [
+            tree_grid_predictions[start:start + grid_count]
+            for start in range(0, len(tree_grid_predictions), grid_count)
+        ]
+    }
+    grid_margins = [
+        svm_grid_margins[start:start + grid_count]
+        for start in range(0, len(svm_grid_margins), grid_count)
+    ]
+    return {
+        "features": selected_features,
+        "feature_scores": {feature: score for score, feature in feature_scores},
+        "x_grid": grid_x,
+        "y_grid": grid_y,
+        "grid_predictions": grid_predictions,
+        "svm_margin_grid": grid_margins,
+        "training_points": X_train_2d,
+        "training_targets": y_train,
+        "holdout_points": X_test_2d,
+        "holdout_targets": y_test,
+        "models": {
+            "svm": svm_2d,
+            "knn": knn_2d,
+            "decision_tree": tree_2d
+        }
+    }
+
+
+def _mlp_forward_batch(X_batch, model, training=False, random_state=None):
+    weights = model["weights"]
+    biases = model["biases"]
+    batch_size = len(X_batch)
+    current_values = [row[:] for row in X_batch]
+    layer_inputs = []
+    hidden_cache = []
+    activation_variances = []
+    for layer_index in range(len(model["hidden_layers"])):
+        layer_inputs.append(current_values)
+        layer_weights = weights[layer_index]
+        layer_biases = biases[layer_index]
+        preactivations = [
+            [
+                sum(current_values[row_index][input_index] * layer_weights[input_index][unit_index]
+                    for input_index in range(len(layer_weights)))
+                + layer_biases[unit_index]
+                for unit_index in range(len(layer_biases))
+            ]
+            for row_index in range(batch_size)
+        ]
+        if model["batch_normalization"]:
+            normalization = model["batch_norm"][layer_index]
+            if training:
+                means = [
+                    sum(preactivations[row_index][unit_index] for row_index in range(batch_size)) / batch_size
+                    for unit_index in range(len(layer_biases))
+                ]
+                variances = [
+                    sum((preactivations[row_index][unit_index] - means[unit_index]) ** 2
+                        for row_index in range(batch_size)) / batch_size
+                    for unit_index in range(len(layer_biases))
+                ]
+                for unit_index in range(len(layer_biases)):
+                    normalization["running_mean"][unit_index] = (
+                        normalization["momentum"] * normalization["running_mean"][unit_index]
+                        + (1.0 - normalization["momentum"]) * means[unit_index]
+                    )
+                    normalization["running_variance"][unit_index] = (
+                        normalization["momentum"] * normalization["running_variance"][unit_index]
+                        + (1.0 - normalization["momentum"]) * variances[unit_index]
+                    )
+            else:
+                means = normalization["running_mean"][:]
+                variances = normalization["running_variance"][:]
+            inverse_std = [
+                1.0 / sqrt(variances[unit_index] + normalization["epsilon"])
+                for unit_index in range(len(layer_biases))
+            ]
+            normalized = [
+                [
+                    (preactivations[row_index][unit_index] - means[unit_index]) * inverse_std[unit_index]
+                    for unit_index in range(len(layer_biases))
+                ]
+                for row_index in range(batch_size)
+            ]
+            batch_norm_values = [
+                [
+                    normalization["gamma"][unit_index] * normalized[row_index][unit_index]
+                    + normalization["beta"][unit_index]
+                    for unit_index in range(len(layer_biases))
+                ]
+                for row_index in range(batch_size)
+            ]
+        else:
+            means = None
+            variances = None
+            inverse_std = None
+            normalized = None
+            batch_norm_values = preactivations
+
+        relu_values = [
+            [max(0.0, value) for value in row]
+            for row in batch_norm_values
+        ]
+        dropout_scales = [[1.0] * len(layer_biases) for _ in range(batch_size)]
+        if training and model["dropout_rate"] > 0.0:
+            keep_probability = 1.0 - model["dropout_rate"]
+            for row_index in range(batch_size):
+                for unit_index in range(len(layer_biases)):
+                    random_state[0] = (
+                        1664525 * random_state[0] + 1013904223
+                    ) % (2 ** 32)
+                    if random_state[0] / (2 ** 32) < model["dropout_rate"]:
+                        dropout_scales[row_index][unit_index] = 0.0
+                    else:
+                        dropout_scales[row_index][unit_index] = 1.0 / keep_probability
+        current_values = [
+            [
+                relu_values[row_index][unit_index] * dropout_scales[row_index][unit_index]
+                for unit_index in range(len(layer_biases))
+            ]
+            for row_index in range(batch_size)
+        ]
+        flat_activations = [value for row in relu_values for value in row]
+        activation_mean = sum(flat_activations) / len(flat_activations) if flat_activations else 0.0
+        activation_variance = (
+            sum((value - activation_mean) ** 2 for value in flat_activations) / len(flat_activations)
+            if flat_activations else 0.0
+        )
+        activation_variances.append(activation_variance)
+        hidden_cache.append({
+            "preactivations": preactivations,
+            "normalized": normalized,
+            "means": means,
+            "variances": variances,
+            "inverse_std": inverse_std,
+            "batch_norm_values": batch_norm_values,
+            "relu_values": relu_values,
+            "dropout_scales": dropout_scales
+        })
+
+    layer_inputs.append(current_values)
+    output_layer_index = len(model["hidden_layers"])
+    output_weights = weights[output_layer_index]
+    output_biases = biases[output_layer_index]
+    output_logits = [
+        sum(current_values[row_index][input_index] * output_weights[input_index][0]
+            for input_index in range(len(output_weights)))
+        + output_biases[0]
+        for row_index in range(batch_size)
+    ]
+    output_probabilities = [sigmoid_fn(value) for value in output_logits]
+    return output_probabilities, layer_inputs, hidden_cache, activation_variances
+
+
+def train_manual_mlp(
+    X_data,
+    y_data,
+    hidden_layers=None,
+    learning_rate=0.03,
+    batch_size=32,
+    epochs=80,
+    batch_normalization=False,
+    dropout_rate=0.0,
+    regularization=0.0005,
+    seed=42,
+    batch_norm_momentum=0.9,
+    batch_norm_epsilon=1e-5
+):
+    if not X_data or len(X_data) != len(y_data):
+        raise ValueError("MLP training requires equally sized, non-empty feature and target lists.")
+    if any(len(row) != len(X_data[0]) for row in X_data):
+        raise ValueError("MLP feature rows must have consistent dimensions.")
+    if len(set(y_data)) != 2 or any(label not in (0, 1) for label in y_data):
+        raise ValueError("MLP training requires both binary target classes, encoded as zero and one.")
+    hidden_layers = [32, 16] if hidden_layers is None else list(hidden_layers)
+    if not hidden_layers or any(int(width) < 1 for width in hidden_layers):
+        raise ValueError("MLP hidden layers must contain positive integer widths.")
+    if learning_rate <= 0 or batch_size < 1 or epochs < 1 or regularization < 0:
+        raise ValueError("MLP learning rate, batch size, and epochs must be positive; regularization cannot be negative.")
+    if not 0.0 <= dropout_rate < 1.0:
+        raise ValueError("MLP dropout rate must be in the interval [0, 1).")
+
+    hidden_layers = [int(width) for width in hidden_layers]
+    layer_widths = [len(X_data[0])] + hidden_layers + [1]
+    random_state = [seed % (2 ** 32)]
+    weights = []
+    biases = []
+    for layer_index in range(len(layer_widths) - 1):
+        input_width = layer_widths[layer_index]
+        output_width = layer_widths[layer_index + 1]
+        scale = sqrt(2.0 / input_width) if layer_index < len(hidden_layers) else sqrt(1.0 / input_width)
+        layer_weights = []
+        for _ in range(input_width):
+            weight_row = []
+            for _ in range(output_width):
+                random_state[0] = (1664525 * random_state[0] + 1013904223) % (2 ** 32)
+                weight_row.append((2.0 * random_state[0] / (2 ** 32) - 1.0) * scale)
+            layer_weights.append(weight_row)
+        weights.append(layer_weights)
+        biases.append([0.0] * output_width)
+
+    batch_norm = [
+        {
+            "gamma": [1.0] * width,
+            "beta": [0.0] * width,
+            "running_mean": [0.0] * width,
+            "running_variance": [1.0] * width,
+            "momentum": batch_norm_momentum,
+            "epsilon": batch_norm_epsilon
+        }
+        for width in hidden_layers
+    ]
+    model = {
+        "weights": weights,
+        "biases": biases,
+        "hidden_layers": hidden_layers,
+        "batch_normalization": bool(batch_normalization),
+        "batch_norm": batch_norm,
+        "dropout_rate": float(dropout_rate),
+        "regularization": float(regularization),
+        "input_features": len(X_data[0]),
+        "training_seed": seed
+    }
+    loss_history = []
+    activation_variance_history = []
+    normalization_variance_history = []
+    sample_count = len(X_data)
+
+    for epoch_index in range(epochs):
+        epoch_state = (seed + epoch_index * 104729) % (2 ** 32)
+        shuffled_indices = deterministic_shuffle(list(range(sample_count)), seed=epoch_state)
+        epoch_loss = 0.0
+        epoch_activation_variances = []
+        epoch_normalized_variances = []
+        for batch_start in range(0, sample_count, batch_size):
+            batch_indices = shuffled_indices[batch_start:batch_start + batch_size]
+            X_batch = [X_data[index] for index in batch_indices]
+            y_batch = [y_data[index] for index in batch_indices]
+            dropout_state = [random_state[0]]
+            probabilities, layer_inputs, hidden_cache, activation_variances = _mlp_forward_batch(
+                X_batch, model, training=True, random_state=dropout_state
+            )
+            random_state[0] = dropout_state[0]
+            epoch_activation_variances.extend(activation_variances)
+            if batch_normalization:
+                for layer_cache in hidden_cache:
+                    normalized = layer_cache["normalized"]
+                    if normalized:
+                        feature_count = len(normalized[0])
+                        epoch_normalized_variances.extend(
+                            sum(normalized[row_index][feature_index] ** 2
+                                for row_index in range(len(normalized))) / len(normalized)
+                            for feature_index in range(feature_count)
+                        )
+
+            clipped_probabilities = [
+                min(max(probability, 1e-12), 1.0 - 1e-12)
+                for probability in probabilities
+            ]
+            epoch_loss += sum(
+                -target * log(probability) - (1 - target) * log(1.0 - probability)
+                for target, probability in zip(y_batch, clipped_probabilities)
+            )
+
+            output_gradient = [[
+                (probabilities[row_index] - y_batch[row_index]) / len(batch_indices)
+            ] for row_index in range(len(batch_indices))]
+            layer_gradients = [None] * len(weights)
+            layer_gradients[-1] = output_gradient
+            for layer_index in range(len(hidden_layers) - 1, -1, -1):
+                next_weights = weights[layer_index + 1]
+                next_gradient = layer_gradients[layer_index + 1]
+                hidden_width = hidden_layers[layer_index]
+                upstream_gradient = [
+                    [
+                        sum(next_weights[unit_index][output_index] * next_gradient[row_index][output_index]
+                            for output_index in range(len(next_gradient[row_index])))
+                        for unit_index in range(hidden_width)
+                    ]
+                    for row_index in range(len(batch_indices))
+                ]
+                cache = hidden_cache[layer_index]
+                gradient_after_relu = [
+                    [
+                        upstream_gradient[row_index][unit_index]
+                        * cache["dropout_scales"][row_index][unit_index]
+                        if cache["batch_norm_values"][row_index][unit_index] > 0.0 else 0.0
+                        for unit_index in range(hidden_width)
+                    ]
+                    for row_index in range(len(batch_indices))
+                ]
+                if batch_normalization:
+                    normalization = batch_norm[layer_index]
+                    d_gamma = [
+                        sum(gradient_after_relu[row_index][unit_index]
+                            * cache["normalized"][row_index][unit_index]
+                            for row_index in range(len(batch_indices)))
+                        for unit_index in range(hidden_width)
+                    ]
+                    d_beta = [
+                        sum(gradient_after_relu[row_index][unit_index]
+                            for row_index in range(len(batch_indices)))
+                        for unit_index in range(hidden_width)
+                    ]
+                    dx = [[0.0] * hidden_width for _ in batch_indices]
+                    for unit_index in range(hidden_width):
+                        centered = [
+                            cache["preactivations"][row_index][unit_index] - cache["means"][unit_index]
+                            for row_index in range(len(batch_indices))
+                        ]
+                        dxhat = [
+                            gradient_after_relu[row_index][unit_index] * normalization["gamma"][unit_index]
+                            for row_index in range(len(batch_indices))
+                        ]
+                        variance_gradient = (
+                            -0.5
+                            * sum(dxhat[row_index] * centered[row_index] for row_index in range(len(batch_indices)))
+                            * cache["inverse_std"][unit_index] ** 3
+                        )
+                        mean_gradient = (
+                            -sum(dxhat) * cache["inverse_std"][unit_index]
+                            + variance_gradient
+                            * (-2.0 * sum(centered) / len(batch_indices))
+                        )
+                        for row_index in range(len(batch_indices)):
+                            dx[row_index][unit_index] = (
+                                dxhat[row_index] * cache["inverse_std"][unit_index]
+                                + variance_gradient * 2.0 * centered[row_index] / len(batch_indices)
+                                + mean_gradient / len(batch_indices)
+                            )
+                    for unit_index in range(hidden_width):
+                        normalization["gamma"][unit_index] -= learning_rate * d_gamma[unit_index]
+                        normalization["beta"][unit_index] -= learning_rate * d_beta[unit_index]
+                    hidden_gradient = dx
+                else:
+                    hidden_gradient = gradient_after_relu
+                layer_gradients[layer_index] = hidden_gradient
+
+            for layer_index in range(len(weights)):
+                input_values = layer_inputs[layer_index]
+                output_width = len(weights[layer_index][0])
+                input_width = len(weights[layer_index])
+                gradient = layer_gradients[layer_index]
+                for input_index in range(input_width):
+                    for output_index in range(output_width):
+                        gradient_value = sum(
+                            input_values[row_index][input_index] * gradient[row_index][output_index]
+                            for row_index in range(len(batch_indices))
+                        )
+                        weights[layer_index][input_index][output_index] -= learning_rate * (
+                            gradient_value + regularization * weights[layer_index][input_index][output_index]
+                        )
+                for output_index in range(output_width):
+                    biases[layer_index][output_index] -= learning_rate * sum(
+                        gradient[row_index][output_index]
+                        for row_index in range(len(batch_indices))
+                    )
+
+        loss_history.append(epoch_loss / sample_count)
+        activation_variance_history.append(
+            sum(epoch_activation_variances) / len(epoch_activation_variances)
+            if epoch_activation_variances else 0.0
+        )
+        normalization_variance_history.append(
+            sum(epoch_normalized_variances) / len(epoch_normalized_variances)
+            if epoch_normalized_variances else None
+        )
+
+    model["loss_history"] = loss_history
+    model["activation_variance_history"] = activation_variance_history
+    model["normalization_variance_history"] = normalization_variance_history
+    model["epochs"] = epochs
+    return model
+
+
+def predict_manual_mlp(X_data, model):
+    if not X_data:
+        return [], []
+    if any(len(row) != model["input_features"] for row in X_data):
+        raise ValueError("MLP prediction rows must match the model input dimension.")
+    probabilities = []
+    for row in X_data:
+        batch_probabilities, _, _, _ = _mlp_forward_batch(
+            [row], model, training=False, random_state=None
+        )
+        probabilities.append(batch_probabilities[0])
+    predictions = [1 if probability >= 0.5 else 0 for probability in probabilities]
+    return predictions, probabilities
+
+
+def solve_linear_system_partial_pivot(matrix, vector):
+    if not matrix or len(matrix) != len(vector):
+        raise ValueError("Linear-system solve requires a non-empty square matrix and matching vector.")
+    size = len(vector)
+    augmented = [matrix[row_index][:] + [float(vector[row_index])] for row_index in range(size)]
+    for pivot_index in range(size):
+        best_row = max(
+            range(pivot_index, size),
+            key=lambda row_index: abs(augmented[row_index][pivot_index])
+        )
+        if abs(augmented[best_row][pivot_index]) < 1e-14:
+            raise ValueError("Linear system is singular or ill-conditioned.")
+        augmented[pivot_index], augmented[best_row] = augmented[best_row], augmented[pivot_index]
+        pivot_value = augmented[pivot_index][pivot_index]
+        for column_index in range(pivot_index, size + 1):
+            augmented[pivot_index][column_index] /= pivot_value
+        for row_index in range(size):
+            if row_index == pivot_index:
+                continue
+            multiplier = augmented[row_index][pivot_index]
+            if multiplier:
+                for column_index in range(pivot_index, size + 1):
+                    augmented[row_index][column_index] -= (
+                        multiplier * augmented[pivot_index][column_index]
+                    )
+    return [augmented[row_index][size] for row_index in range(size)]
+
+
+def _mlp_configuration_vector(configuration):
+    widths = list(configuration["hidden_layers"])[:3]
+    widths.extend([0] * (3 - len(widths)))
+    learning_rate_position = log(configuration["learning_rate"] / 0.01) / log(8.0)
+    return (
+        [width / 64.0 for width in widths]
+        + [len(configuration["hidden_layers"]) / 3.0]
+        + [configuration["dropout_rate"] / 0.35]
+        + [learning_rate_position]
+        + [(configuration["batch_size"] - 16.0) / 16.0]
+    )
+
+
+def _mlp_gp_kernel(first_vector, second_vector, length_scale=0.55):
+    squared_distance = sum(
+        (first_value - second_value) ** 2
+        for first_value, second_value in zip(first_vector, second_vector)
+    )
+    return exp(-0.5 * squared_distance / (length_scale ** 2))
+
+
+def _mlp_gp_posterior(candidate_vector, observed_vectors, observed_scores, noise=1e-5):
+    prior_mean = 0.5
+    prior_variance = 1.0
+    if not observed_vectors:
+        expected_improvement = max(0.0, prior_mean - 0.5)
+        return prior_mean, sqrt(prior_variance), expected_improvement
+    covariance = [
+        [
+            _mlp_gp_kernel(first, second) + (noise if row_index == column_index else 0.0)
+            for column_index, second in enumerate(observed_vectors)
+        ]
+        for row_index, first in enumerate(observed_vectors)
+    ]
+    centered_scores = [score - prior_mean for score in observed_scores]
+    alpha = solve_linear_system_partial_pivot(covariance, centered_scores)
+    cross_covariance = [
+        _mlp_gp_kernel(candidate_vector, observed)
+        for observed in observed_vectors
+    ]
+    posterior_mean = prior_mean + sum(
+        cross_covariance[index] * alpha[index]
+        for index in range(len(alpha))
+    )
+    covariance_projection = solve_linear_system_partial_pivot(covariance, cross_covariance)
+    posterior_variance = max(
+        1e-12,
+        _mlp_gp_kernel(candidate_vector, candidate_vector)
+        - sum(cross_covariance[index] * covariance_projection[index]
+              for index in range(len(covariance_projection)))
+    )
+    posterior_std = sqrt(posterior_variance)
+    best_observed = max(observed_scores)
+    improvement = posterior_mean - best_observed - 0.01
+    z_score = improvement / posterior_std
+    normal_cdf = 0.5 * (1.0 + erf(z_score / sqrt(2.0)))
+    normal_density = exp(-0.5 * z_score ** 2) / sqrt(2.0 * pi)
+    expected_improvement = max(
+        0.0,
+        improvement * normal_cdf + posterior_std * normal_density
+    )
+    return posterior_mean, posterior_std, expected_improvement
+
+
+def manual_bayesian_optimize_mlp(
+    train_rows,
+    feature_names,
+    n_init=4,
+    n_iter=8,
+    k_folds=5,
+    seed=42,
+    cv_epochs=12,
+    final_epochs=70
+):
+    if not train_rows or not feature_names:
+        raise ValueError("Bayesian MLP search requires training rows and at least one feature.")
+    if n_init < 1 or n_iter < 0 or k_folds < 2 or cv_epochs < 1 or final_epochs < 1:
+        raise ValueError("Bayesian search iteration, fold, and epoch settings are invalid.")
+    topology_space = [[16], [32], [32, 16], [64, 32], [64, 32, 16]]
+    dropout_space = [0.0, 0.15, 0.25, 0.35]
+    learning_rate_space = [0.01, 0.03, 0.05, 0.08]
+    batch_size_space = [16, 32]
+    candidates = []
+    for topology in topology_space:
+        for dropout_value in dropout_space:
+            for learning_rate in learning_rate_space:
+                for candidate_batch_size in batch_size_space:
+                    candidates.append({
+                        "hidden_layers": topology[:],
+                        "dropout_rate": dropout_value,
+                        "learning_rate": learning_rate,
+                        "batch_size": candidate_batch_size,
+                        "batch_normalization": True,
+                        "regularization": 0.0005
+                    })
+    if n_init + n_iter > len(candidates):
+        raise ValueError("Bayesian search requests more evaluations than the finite candidate space.")
+
+    folds = create_stratified_k_folds(train_rows, k=k_folds, seed=seed)
+    candidate_vectors = [_mlp_configuration_vector(candidate) for candidate in candidates]
+    selection_state = seed % (2 ** 32)
+    initial_indices = []
+    while len(initial_indices) < n_init:
+        selection_state = (1664525 * selection_state + 1013904223) % (2 ** 32)
+        candidate_index = selection_state % len(candidates)
+        if candidate_index not in initial_indices:
+            initial_indices.append(candidate_index)
+    selected_indices = []
+    observed_vectors = []
+    observed_accuracies = []
+    trajectory = []
+
+    for evaluation_index in range(n_init + n_iter):
+        if evaluation_index < n_init:
+            candidate_index = initial_indices[evaluation_index]
+        else:
+            acquisition_candidates = []
+            for candidate_index in range(len(candidates)):
+                if candidate_index in selected_indices:
+                    continue
+                posterior_mean, posterior_std, expected_improvement = _mlp_gp_posterior(
+                    candidate_vectors[candidate_index],
+                    observed_vectors,
+                    observed_accuracies
+                )
+                acquisition_candidates.append((
+                    expected_improvement,
+                    posterior_mean,
+                    posterior_std,
+                    candidate_index
+                ))
+            _, selected_mean, selected_std, candidate_index = max(
+                acquisition_candidates,
+                key=lambda item: (item[0], -item[3])
+            )
+            selected_ei = max(item[0] for item in acquisition_candidates)
+
+        if evaluation_index < n_init:
+            selected_mean, selected_std, selected_ei = _mlp_gp_posterior(
+                candidate_vectors[candidate_index],
+                observed_vectors,
+                observed_accuracies
+            )
+        configuration = candidates[candidate_index]
+        fold_accuracies = []
+        fold_f1_scores = []
+        for fold_index, validation_indices in enumerate(folds):
+            validation_index_set = set(validation_indices)
+            fold_train_rows = [
+                train_rows[index]
+                for index in range(len(train_rows))
+                if index not in validation_index_set
+            ]
+            fold_validation_rows = [train_rows[index] for index in validation_indices]
+            X_fold_train, y_fold_train = extract_xy(fold_train_rows, feature_names)
+            X_fold_validation, y_fold_validation = extract_xy(fold_validation_rows, feature_names)
+            fold_model = train_manual_mlp(
+                X_fold_train,
+                y_fold_train,
+                hidden_layers=configuration["hidden_layers"],
+                learning_rate=configuration["learning_rate"],
+                batch_size=configuration["batch_size"],
+                epochs=cv_epochs,
+                batch_normalization=True,
+                dropout_rate=configuration["dropout_rate"],
+                regularization=configuration["regularization"],
+                seed=seed + evaluation_index * 101 + fold_index
+            )
+            fold_predictions, _ = predict_manual_mlp(X_fold_validation, fold_model)
+            fold_metrics = compute_classification_metrics(y_fold_validation, fold_predictions)
+            fold_accuracies.append(fold_metrics["accuracy"])
+            fold_f1_scores.append(fold_metrics["f1_score"])
+
+        mean_accuracy = calc_mean(fold_accuracies)
+        mean_f1 = calc_mean(fold_f1_scores)
+        selected_indices.append(candidate_index)
+        observed_vectors.append(candidate_vectors[candidate_index])
+        observed_accuracies.append(mean_accuracy)
+        record = {
+            "iteration": evaluation_index + 1,
+            "phase": "initial" if evaluation_index < n_init else "acquisition",
+            "hidden_layers": configuration["hidden_layers"][:],
+            "dropout_rate": configuration["dropout_rate"],
+            "learning_rate": configuration["learning_rate"],
+            "batch_size": configuration["batch_size"],
+            "predicted_mean": selected_mean,
+            "predicted_std": selected_std,
+            "expected_improvement": selected_ei,
+            "cv_accuracy": mean_accuracy,
+            "cv_f1_score": mean_f1,
+            "fold_accuracies": fold_accuracies,
+            "fold_f1_scores": fold_f1_scores,
+            "candidate_index": candidate_index
+        }
+        trajectory.append(record)
+
+    best_record = max(
+        trajectory,
+        key=lambda record: (record["cv_accuracy"], record["cv_f1_score"], -record["iteration"])
+    )
+    best_configuration = {
+        "hidden_layers": best_record["hidden_layers"][:],
+        "dropout_rate": best_record["dropout_rate"],
+        "learning_rate": best_record["learning_rate"],
+        "batch_size": best_record["batch_size"],
+        "batch_normalization": True,
+        "regularization": 0.0005
+    }
+    X_train, y_train = extract_xy(train_rows, feature_names)
+    tuned_model = train_manual_mlp(
+        X_train,
+        y_train,
+        hidden_layers=best_configuration["hidden_layers"],
+        learning_rate=best_configuration["learning_rate"],
+        batch_size=best_configuration["batch_size"],
+        epochs=final_epochs,
+        batch_normalization=True,
+        dropout_rate=best_configuration["dropout_rate"],
+        regularization=best_configuration["regularization"],
+        seed=seed + 9001
+    )
+    return {
+        "trajectory": trajectory,
+        "best_configuration": best_configuration,
+        "best_cv_accuracy": best_record["cv_accuracy"],
+        "best_cv_f1_score": best_record["cv_f1_score"],
+        "candidate_count": len(candidates),
+        "evaluations": len(trajectory),
+        "initial_evaluations": n_init,
+        "acquisition_evaluations": n_iter,
+        "folds": folds,
+        "best_model": tuned_model
+    }
+
+
+def _metric_specificity(metrics):
+    return metrics["tn"] / (metrics["tn"] + metrics["fp"]) if metrics["tn"] + metrics["fp"] else 0.0
+
+
+def compare_boundary_models(train_rows, test_rows, model_features, rbf_model, knn_tree, knn_k, cart_model):
+    X_test, y_test = extract_xy(test_rows, model_features)
+    started_at = perf_counter()
+    svm_predictions, _, _ = predict_manual_kernel_svm(X_test, rbf_model)
+    svm_seconds = perf_counter() - started_at
+    started_at = perf_counter()
+    knn_predictions, _ = predict_manual_knn(X_test, knn_tree, knn_k)
+    knn_seconds = perf_counter() - started_at
+    started_at = perf_counter()
+    cart_predictions = predict_tree_rows(cart_model, test_rows)
+    cart_seconds = perf_counter() - started_at
+    comparisons = []
+    for model_name, predictions, elapsed, interpretability, latency_profile in [
+        ("RBF Kernel SVM", svm_predictions, svm_seconds, "Low: nonlinear margin is difficult to explain directly.", "Kernel evaluations scale with support-vector count."),
+        ("Optimal KD-Tree k-NN", knn_predictions, knn_seconds, "Moderate: local neighbors and distances are inspectable.", "Query cost depends on tree pruning and feature dimension."),
+        ("CART Decision Tree", cart_predictions, cart_seconds, "High: explicit feature thresholds form a readable path.", "Typically low for a shallow tree.")
+    ]:
+        metrics = compute_classification_metrics(y_test, predictions)
+        comparisons.append({
+            "model": model_name,
+            "accuracy": metrics["accuracy"],
+            "precision": metrics["precision"],
+            "recall": metrics["recall"],
+            "specificity": _metric_specificity(metrics),
+            "f1_score": metrics["f1_score"],
+            "inference_seconds": elapsed,
+            "inference_microseconds_per_row": elapsed * 1e6 / len(X_test) if X_test else 0.0,
+            "interpretability": interpretability,
+            "latency_profile": latency_profile,
+            "confusion": metrics
+        })
+    return comparisons
+
+
 def run_full_pipeline(filepath="data/processed.cleveland.data"):
     raw_rows = load_raw_dataset(filepath)
 
@@ -1793,6 +2573,120 @@ def run_full_pipeline(filepath="data/processed.cleveland.data"):
         "exact_parity": knn_parity_matches == len(X_test)
     }
 
+    model_tradeoff_comparison = compare_boundary_models(
+        train_rows,
+        test_rows,
+        model_features,
+        kernel_svm_models["rbf"],
+        knn_kd_tree,
+        knn_optimization["optimal_k"],
+        tuned_dt
+    )
+    boundary_analysis_2d = analyze_2d_decision_boundaries(
+        train_rows,
+        test_rows,
+        model_features,
+        knn_optimization["optimal_k"],
+        grid_resolution=28
+    )
+
+    plain_mlp_model = train_manual_mlp(
+        X_train,
+        y_train,
+        hidden_layers=[32, 16],
+        learning_rate=0.03,
+        batch_size=32,
+        epochs=45,
+        batch_normalization=False,
+        dropout_rate=0.0,
+        regularization=0.0005,
+        seed=42
+    )
+    regularized_mlp_model = train_manual_mlp(
+        X_train,
+        y_train,
+        hidden_layers=[32, 16],
+        learning_rate=0.03,
+        batch_size=32,
+        epochs=45,
+        batch_normalization=True,
+        dropout_rate=0.25,
+        regularization=0.0005,
+        seed=42
+    )
+    plain_mlp_train_predictions, plain_mlp_train_probabilities = predict_manual_mlp(
+        X_train, plain_mlp_model
+    )
+    plain_mlp_test_predictions, plain_mlp_test_probabilities = predict_manual_mlp(
+        X_test, plain_mlp_model
+    )
+    regularized_mlp_train_predictions, regularized_mlp_train_probabilities = predict_manual_mlp(
+        X_train, regularized_mlp_model
+    )
+    regularized_mlp_test_predictions, regularized_mlp_test_probabilities = predict_manual_mlp(
+        X_test, regularized_mlp_model
+    )
+    plain_mlp_train_metrics = compute_classification_metrics(y_train, plain_mlp_train_predictions)
+    plain_mlp_test_metrics = compute_classification_metrics(y_test, plain_mlp_test_predictions)
+    regularized_mlp_train_metrics = compute_classification_metrics(
+        y_train, regularized_mlp_train_predictions
+    )
+    regularized_mlp_test_metrics = compute_classification_metrics(
+        y_test, regularized_mlp_test_predictions
+    )
+    mlp_diagnostics = {
+        "Plain MLP": {
+            "model": plain_mlp_model,
+            "train_metrics": plain_mlp_train_metrics,
+            "test_metrics": plain_mlp_test_metrics,
+            "generalization_gap": plain_mlp_train_metrics["accuracy"] - plain_mlp_test_metrics["accuracy"],
+            "train_probabilities": plain_mlp_train_probabilities,
+            "test_probabilities": plain_mlp_test_probabilities
+        },
+        "MLP + BatchNorm + Dropout": {
+            "model": regularized_mlp_model,
+            "train_metrics": regularized_mlp_train_metrics,
+            "test_metrics": regularized_mlp_test_metrics,
+            "generalization_gap": (
+                regularized_mlp_train_metrics["accuracy"] - regularized_mlp_test_metrics["accuracy"]
+            ),
+            "train_probabilities": regularized_mlp_train_probabilities,
+            "test_probabilities": regularized_mlp_test_probabilities
+        }
+    }
+
+    mlp_bayesian_search = manual_bayesian_optimize_mlp(
+        train_rows,
+        model_features,
+        n_init=4,
+        n_iter=8,
+        k_folds=5,
+        seed=42,
+        cv_epochs=10,
+        final_epochs=60
+    )
+    bayesian_mlp_model = mlp_bayesian_search["best_model"]
+    bayesian_mlp_train_predictions, bayesian_mlp_train_probabilities = predict_manual_mlp(
+        X_train, bayesian_mlp_model
+    )
+    bayesian_mlp_test_predictions, bayesian_mlp_test_probabilities = predict_manual_mlp(
+        X_test, bayesian_mlp_model
+    )
+    bayesian_mlp_train_metrics = compute_classification_metrics(
+        y_train, bayesian_mlp_train_predictions
+    )
+    bayesian_mlp_test_metrics = compute_classification_metrics(
+        y_test, bayesian_mlp_test_predictions
+    )
+    mlp_diagnostics["Bayesian-Tuned Regularized MLP"] = {
+        "model": bayesian_mlp_model,
+        "train_metrics": bayesian_mlp_train_metrics,
+        "test_metrics": bayesian_mlp_test_metrics,
+        "generalization_gap": bayesian_mlp_train_metrics["accuracy"] - bayesian_mlp_test_metrics["accuracy"],
+        "train_probabilities": bayesian_mlp_train_probabilities,
+        "test_probabilities": bayesian_mlp_test_probabilities
+    }
+
     tuned_dt_test_probabilities = [
         predict_tree_probability_row(tuned_dt, row)
         for row in test_rows
@@ -1944,6 +2838,20 @@ def run_full_pipeline(filepath="data/processed.cleveland.data"):
         "knn_test_probabilities": knn_test_probabilities,
         "knn_test_metrics": knn_test_metrics,
         "knn_kd_tree_benchmark": knn_kd_tree_benchmark,
+        "model_tradeoff_comparison": model_tradeoff_comparison,
+        "boundary_analysis_2d": boundary_analysis_2d,
+        "plain_mlp_model": plain_mlp_model,
+        "regularized_mlp_model": regularized_mlp_model,
+        "mlp_diagnostics": mlp_diagnostics,
+        "plain_mlp_train_metrics": plain_mlp_train_metrics,
+        "plain_mlp_test_metrics": plain_mlp_test_metrics,
+        "regularized_mlp_train_metrics": regularized_mlp_train_metrics,
+        "regularized_mlp_test_metrics": regularized_mlp_test_metrics,
+        "mlp_bayesian_search": mlp_bayesian_search,
+        "bayesian_mlp_model": bayesian_mlp_model,
+        "bayesian_mlp_train_metrics": bayesian_mlp_train_metrics,
+        "bayesian_mlp_test_metrics": bayesian_mlp_test_metrics,
+        "bayesian_mlp_test_probabilities": bayesian_mlp_test_probabilities,
         "roc_model_scores": roc_model_scores,
         "roc_results": roc_results,
         "cv_records": cv_records,
@@ -2006,6 +2914,10 @@ def predict_single_patient(raw_input, state):
         state["knn_kd_tree"],
         state["knn_optimal_k"]
     )
+    mlp_preds, mlp_probabilities = predict_manual_mlp(
+        [x_vec],
+        state["bayesian_mlp_model"]
+    )
 
     return {
         "risk_factor": enc["risk_factor"],
@@ -2028,5 +2940,7 @@ def predict_single_patient(raw_input, state):
         "optimal_knn_prob": knn_vote_details[0]["positive_probability"],
         "optimal_knn_pred": knn_preds[0],
         "optimal_knn_k": state["knn_optimal_k"],
-        "optimal_knn_vote_details": knn_vote_details[0]
+        "optimal_knn_vote_details": knn_vote_details[0],
+        "mlp_prob": mlp_probabilities[0],
+        "mlp_pred": mlp_preds[0]
     }
