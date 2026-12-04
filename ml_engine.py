@@ -160,6 +160,15 @@ DATE_CATALOG = [
             "BatchNorm & Dropout MLP Training Diagnostics",
             "Bayesian Architecture Search Explorer"
         ]
+    },
+    {
+        "date": "04 Dec 2026",
+        "phase": "Phase 15 · DL vs. Classical Benchmarks, Epoch Loss Curves & OOF Stacking",
+        "tasks": [
+            "DL vs. Classical ML Overfitting Benchmark",
+            "Interactive Epoch Train/Val Loss Curve Explorer",
+            "Leakage-Free OOF Stacking Meta-Learner Diagnostics"
+        ]
     }
 ]
 
@@ -1818,7 +1827,8 @@ def train_manual_mlp(
     regularization=0.0005,
     seed=42,
     batch_norm_momentum=0.9,
-    batch_norm_epsilon=1e-5
+    batch_norm_epsilon=1e-5,
+    validation_data=None
 ):
     if not X_data or len(X_data) != len(y_data):
         raise ValueError("MLP training requires equally sized, non-empty feature and target lists.")
@@ -1833,6 +1843,16 @@ def train_manual_mlp(
         raise ValueError("MLP learning rate, batch size, and epochs must be positive; regularization cannot be negative.")
     if not 0.0 <= dropout_rate < 1.0:
         raise ValueError("MLP dropout rate must be in the interval [0, 1).")
+    if validation_data is not None:
+        if len(validation_data) != 2:
+            raise ValueError("MLP validation data must be an (X_validation, y_validation) pair.")
+        validation_X, validation_y = validation_data
+        if not validation_X or len(validation_X) != len(validation_y):
+            raise ValueError("MLP validation data requires equally sized, non-empty features and labels.")
+        if any(len(row) != len(X_data[0]) for row in validation_X):
+            raise ValueError("MLP validation rows must match the training feature dimension.")
+        if any(label not in (0, 1) for label in validation_y):
+            raise ValueError("MLP validation labels must be encoded as zero or one.")
 
     hidden_layers = [int(width) for width in hidden_layers]
     layer_widths = [len(X_data[0])] + hidden_layers + [1]
@@ -1876,6 +1896,7 @@ def train_manual_mlp(
         "training_seed": seed
     }
     loss_history = []
+    validation_loss_history = []
     activation_variance_history = []
     normalization_variance_history = []
     sample_count = len(X_data)
@@ -2011,6 +2032,18 @@ def train_manual_mlp(
                     )
 
         loss_history.append(epoch_loss / sample_count)
+        if validation_data is not None:
+            validation_probabilities, _, _, _ = _mlp_forward_batch(
+                validation_X, model, training=False, random_state=None
+            )
+            validation_loss = 0.0
+            for label, probability in zip(validation_y, validation_probabilities):
+                clipped_probability = min(max(probability, 1e-12), 1.0 - 1e-12)
+                validation_loss += (
+                    -label * log(clipped_probability)
+                    - (1 - label) * log(1.0 - clipped_probability)
+                )
+            validation_loss_history.append(validation_loss / len(validation_y))
         activation_variance_history.append(
             sum(epoch_activation_variances) / len(epoch_activation_variances)
             if epoch_activation_variances else 0.0
@@ -2021,10 +2054,34 @@ def train_manual_mlp(
         )
 
     model["loss_history"] = loss_history
+    model["training_loss_history"] = loss_history[:]
+    model["validation_loss_history"] = validation_loss_history
+    model["best_validation_epoch"] = (
+        min(range(len(validation_loss_history)), key=validation_loss_history.__getitem__) + 1
+        if validation_loss_history else None
+    )
+    model["best_validation_loss"] = (
+        min(validation_loss_history) if validation_loss_history else None
+    )
     model["activation_variance_history"] = activation_variance_history
     model["normalization_variance_history"] = normalization_variance_history
     model["epochs"] = epochs
     return model
+
+
+def train_manual_mlp_with_history(
+    X_data,
+    y_data,
+    X_validation,
+    y_validation,
+    **training_options
+):
+    return train_manual_mlp(
+        X_data,
+        y_data,
+        validation_data=(X_validation, y_validation),
+        **training_options
+    )
 
 
 def predict_manual_mlp(X_data, model):
@@ -2341,6 +2398,418 @@ def compare_boundary_models(train_rows, test_rows, model_features, rbf_model, kn
             "confusion": metrics
         })
     return comparisons
+
+
+def _select_stacking_xgb_parameters(train_rows, feature_names, seed=42, k_folds=3):
+    parameter_candidates = [
+        {"n_rounds": 20, "learning_rate": 0.10, "max_depth": 1, "reg_lambda": 1.5, "gamma_reg": 0.05},
+        {"n_rounds": 30, "learning_rate": 0.15, "max_depth": 2, "reg_lambda": 1.5, "gamma_reg": 0.05},
+        {"n_rounds": 40, "learning_rate": 0.10, "max_depth": 2, "reg_lambda": 2.0, "gamma_reg": 0.10}
+    ]
+    folds = create_stratified_k_folds(train_rows, k=k_folds, seed=seed)
+    ranked_candidates = []
+    for candidate in parameter_candidates:
+        fold_accuracies = []
+        fold_f1_scores = []
+        for fold_index, validation_indices in enumerate(folds):
+            validation_index_set = set(validation_indices)
+            fold_train_rows = [
+                train_rows[index]
+                for index in range(len(train_rows))
+                if index not in validation_index_set
+            ]
+            fold_validation_rows = [train_rows[index] for index in validation_indices]
+            X_fold_train, y_fold_train = extract_xy(fold_train_rows, feature_names)
+            X_fold_validation, y_fold_validation = extract_xy(fold_validation_rows, feature_names)
+            base_score, boosters, learning_rate, _ = train_manual_xgboost(
+                X_fold_train,
+                y_fold_train,
+                feature_names,
+                n_rounds=candidate["n_rounds"],
+                learning_rate=candidate["learning_rate"],
+                max_depth=candidate["max_depth"],
+                reg_lambda=candidate["reg_lambda"],
+                gamma_reg=candidate["gamma_reg"]
+            )
+            fold_predictions, _ = predict_manual_xgboost(
+                X_fold_validation, base_score, boosters, learning_rate
+            )
+            fold_metrics = compute_classification_metrics(
+                [int(row["target"]) for row in fold_validation_rows],
+                fold_predictions
+            )
+            fold_accuracies.append(fold_metrics["accuracy"])
+            fold_f1_scores.append(fold_metrics["f1_score"])
+        ranked_candidates.append((
+            calc_mean(fold_accuracies),
+            calc_mean(fold_f1_scores),
+            candidate
+        ))
+    return max(ranked_candidates, key=lambda result: (result[0], result[1]))[2].copy()
+
+
+def _fit_stacking_base_models(train_rows, feature_names, seed=42, mlp_epochs=24):
+    X_train, y_train = extract_xy(train_rows, feature_names)
+    decision_tree_trials = manual_grid_search_dt(train_rows, feature_names, k=3)
+    selected_tree_parameters = decision_tree_trials[0]
+    decision_tree_model = fit_decision_tree(
+        train_rows,
+        feature_names,
+        max_depth=selected_tree_parameters["max_depth"],
+        min_samples_split=selected_tree_parameters["min_samples_split"],
+        criterion=selected_tree_parameters["criterion"]
+    )
+    random_forest, _ = train_random_forest(
+        train_rows,
+        feature_names,
+        n_estimators=20,
+        max_depth=4,
+        min_samples_split=6,
+        seed=seed
+    )
+    xgb_parameters = _select_stacking_xgb_parameters(
+        train_rows, feature_names, seed=seed + 17, k_folds=3
+    )
+    xgb_base, xgb_trees, xgb_learning_rate, _ = train_manual_xgboost(
+        X_train,
+        y_train,
+        feature_names,
+        n_rounds=xgb_parameters["n_rounds"],
+        learning_rate=xgb_parameters["learning_rate"],
+        max_depth=xgb_parameters["max_depth"],
+        reg_lambda=xgb_parameters["reg_lambda"],
+        gamma_reg=xgb_parameters["gamma_reg"]
+    )
+    rbf_svm = train_manual_kernel_svm(
+        X_train,
+        y_train,
+        kernel="rbf",
+        C=1.0,
+        gamma_value=1.0 / len(feature_names),
+        max_passes=10,
+        max_iterations=6000
+    )
+    regularized_mlp = train_manual_mlp(
+        X_train,
+        y_train,
+        hidden_layers=[32, 16],
+        learning_rate=0.03,
+        batch_size=32,
+        epochs=mlp_epochs,
+        batch_normalization=True,
+        dropout_rate=0.25,
+        regularization=0.0005,
+        seed=seed + 31
+    )
+    logistic_weights, logistic_bias, _ = train_logistic_regression(
+        X_train, y_train, learning_rate=0.08, epochs=700
+    )
+    return {
+        "logistic_regression": {
+            "weights": logistic_weights,
+            "bias": logistic_bias
+        },
+        "decision_tree": decision_tree_model,
+        "decision_tree_parameters": selected_tree_parameters,
+        "random_forest": random_forest,
+        "xgboost": {
+            "base_score": xgb_base,
+            "boosters": xgb_trees,
+            "learning_rate": xgb_learning_rate,
+            "parameters": xgb_parameters
+        },
+        "rbf_svm": rbf_svm,
+        "regularized_mlp": regularized_mlp
+    }
+
+
+def _stacking_base_probabilities(X_data, feature_names, base_models):
+    _, logistic_probabilities = predict_logistic_regression(
+        X_data,
+        base_models["logistic_regression"]["weights"],
+        base_models["logistic_regression"]["bias"]
+    )
+    row_dicts = [
+        {feature_names[index]: row[index] for index in range(len(feature_names))}
+        for row in X_data
+    ]
+    tree_probabilities = [
+        predict_tree_probability_row(base_models["decision_tree"], row)
+        for row in row_dicts
+    ]
+    _, forest_probabilities = predict_random_forest(
+        base_models["random_forest"], row_dicts
+    )
+    xgb = base_models["xgboost"]
+    _, xgb_probabilities = predict_manual_xgboost(
+        X_data, xgb["base_score"], xgb["boosters"], xgb["learning_rate"]
+    )
+    _, _, svm_probabilities = predict_manual_kernel_svm(
+        X_data, base_models["rbf_svm"]
+    )
+    _, mlp_probabilities = predict_manual_mlp(
+        X_data, base_models["regularized_mlp"]
+    )
+    return {
+        "Logistic Regression": logistic_probabilities,
+        "Tuned CART Decision Tree": tree_probabilities,
+        "Random Forest": forest_probabilities,
+        "Tuned XGBoost": xgb_probabilities,
+        "RBF Kernel SVM": svm_probabilities,
+        "Regularized MLP": mlp_probabilities
+    }
+
+
+def train_manual_meta_logistic_regression(
+    X_data,
+    y_data,
+    learning_rate=0.2,
+    epochs=1400,
+    regularization=0.02
+):
+    if not X_data or len(X_data) != len(y_data):
+        raise ValueError("Meta-learner training requires equally sized, non-empty features and labels.")
+    if any(len(row) != len(X_data[0]) for row in X_data):
+        raise ValueError("Meta-feature rows must have consistent dimensions.")
+    if len(set(y_data)) != 2 or any(label not in (0, 1) for label in y_data):
+        raise ValueError("Meta-learner training requires both binary target classes.")
+    if learning_rate <= 0 or epochs < 1 or regularization < 0:
+        raise ValueError("Meta-learner optimization settings are invalid.")
+    feature_count = len(X_data[0])
+    sample_count = len(X_data)
+    weights = [0.0] * feature_count
+    bias = 0.0
+    loss_history = []
+    for _ in range(epochs):
+        weight_gradient = [0.0] * feature_count
+        bias_gradient = 0.0
+        total_loss = 0.0
+        for row, target in zip(X_data, y_data):
+            probability = sigmoid_fn(bias + sum(
+                weights[index] * row[index] for index in range(feature_count)
+            ))
+            clipped_probability = min(max(probability, 1e-12), 1.0 - 1e-12)
+            total_loss += (
+                -target * log(clipped_probability)
+                - (1 - target) * log(1.0 - clipped_probability)
+            )
+            error = probability - target
+            for feature_index in range(feature_count):
+                weight_gradient[feature_index] += error * row[feature_index]
+            bias_gradient += error
+        for feature_index in range(feature_count):
+            gradient = weight_gradient[feature_index] / sample_count + regularization * weights[feature_index]
+            weights[feature_index] -= learning_rate * gradient
+        bias -= learning_rate * bias_gradient / sample_count
+        loss_history.append(
+            total_loss / sample_count
+            + regularization * sum(weight ** 2 for weight in weights) / 2.0
+        )
+    return weights, bias, loss_history
+
+
+def train_manual_stacking_ensemble(
+    train_rows,
+    feature_names,
+    n_folds=5,
+    seed=42,
+    fold_mlp_epochs=24,
+    final_mlp_epochs=60
+):
+    if not train_rows or not feature_names:
+        raise ValueError("Stacking requires non-empty training rows and feature names.")
+    if n_folds < 2:
+        raise ValueError("Stacking requires at least two stratified folds.")
+    folds = create_stratified_k_folds(train_rows, k=n_folds, seed=seed)
+    X_train, y_train = extract_xy(train_rows, feature_names)
+    model_names = [
+        "Logistic Regression",
+        "Tuned CART Decision Tree",
+        "Random Forest",
+        "Tuned XGBoost",
+        "RBF Kernel SVM",
+        "Regularized MLP"
+    ]
+    oof_meta_features = [[None] * len(model_names) for _ in train_rows]
+    oof_fold_index = [None] * len(train_rows)
+    fold_audit = []
+    fold_hyperparameters = []
+    fold_base_metrics = []
+    for fold_index, validation_indices in enumerate(folds):
+        validation_index_set = set(validation_indices)
+        training_indices = [
+            index for index in range(len(train_rows))
+            if index not in validation_index_set
+        ]
+        if validation_index_set.intersection(training_indices):
+            raise RuntimeError("Stacking fold audit found training/validation overlap.")
+        fold_train_rows = [train_rows[index] for index in training_indices]
+        fold_validation_rows = [train_rows[index] for index in validation_indices]
+        fold_models = _fit_stacking_base_models(
+            fold_train_rows,
+            feature_names,
+            seed=seed + fold_index * 1009,
+            mlp_epochs=fold_mlp_epochs
+        )
+        X_validation, _ = extract_xy(fold_validation_rows, feature_names)
+        fold_probability_map = _stacking_base_probabilities(
+            X_validation, feature_names, fold_models
+        )
+        validation_labels = [int(row["target"]) for row in fold_validation_rows]
+        fold_metrics = {}
+        for model_name in model_names:
+            fold_predictions = [
+                1 if probability >= 0.5 else 0
+                for probability in fold_probability_map[model_name]
+            ]
+            fold_metrics[model_name] = compute_classification_metrics(
+                validation_labels, fold_predictions
+            )
+        fold_base_metrics.append(fold_metrics)
+        for validation_offset, row_index in enumerate(validation_indices):
+            if oof_fold_index[row_index] is not None:
+                raise RuntimeError("A training row received more than one OOF prediction.")
+            oof_fold_index[row_index] = fold_index
+            oof_meta_features[row_index] = [
+                fold_probability_map[model_name][validation_offset]
+                for model_name in model_names
+            ]
+        fold_audit.append({
+            "fold": fold_index + 1,
+            "training_rows": len(training_indices),
+            "validation_rows": len(validation_indices),
+            "train_validation_overlap": len(validation_index_set.intersection(training_indices)),
+            "validation_indices": validation_indices[:]
+        })
+        fold_hyperparameters.append({
+            "fold": fold_index + 1,
+            "decision_tree": fold_models["decision_tree_parameters"],
+            "xgboost": fold_models["xgboost"]["parameters"]
+        })
+    if any(fold_index is None for fold_index in oof_fold_index):
+        raise RuntimeError("Stacking failed to generate an OOF prediction for every training row.")
+    if any(any(value is None for value in row) for row in oof_meta_features):
+        raise RuntimeError("Stacking generated incomplete OOF meta-features.")
+
+    meta_weights, meta_bias, meta_loss = train_manual_meta_logistic_regression(
+        oof_meta_features,
+        y_train,
+        learning_rate=0.2,
+        epochs=1400,
+        regularization=0.02
+    )
+    oof_meta_probabilities = [
+        sigmoid_fn(
+            meta_bias + sum(
+                meta_weights[index] * row[index]
+                for index in range(len(meta_weights))
+            )
+        )
+        for row in oof_meta_features
+    ]
+    ordered_oof_probabilities = sorted(set(oof_meta_probabilities))
+    threshold_candidates = {0.0, 0.5, 1.0}
+    for probability_index in range(len(ordered_oof_probabilities) - 1):
+        threshold_candidates.add(
+            (ordered_oof_probabilities[probability_index]
+             + ordered_oof_probabilities[probability_index + 1]) / 2.0
+        )
+    threshold_results = []
+    for threshold in threshold_candidates:
+        threshold_predictions = [
+            1 if probability >= threshold else 0
+            for probability in oof_meta_probabilities
+        ]
+        threshold_metrics = compute_classification_metrics(y_train, threshold_predictions)
+        threshold_results.append((
+            threshold_metrics["f1_score"],
+            threshold_metrics["accuracy"],
+            -abs(threshold - 0.5),
+            threshold,
+            threshold_metrics
+        ))
+    _, _, _, decision_threshold, threshold_training_metrics = max(threshold_results)
+    full_base_models = _fit_stacking_base_models(
+        train_rows,
+        feature_names,
+        seed=seed + 5003,
+        mlp_epochs=final_mlp_epochs
+    )
+    return {
+        "model_names": model_names,
+        "feature_names": feature_names[:],
+        "oof_meta_features": oof_meta_features,
+        "oof_fold_index": oof_fold_index,
+        "fold_audit": fold_audit,
+        "fold_hyperparameters": fold_hyperparameters,
+        "fold_base_metrics": fold_base_metrics,
+        "meta_weights": meta_weights,
+        "meta_bias": meta_bias,
+        "meta_loss_history": meta_loss,
+        "decision_threshold": decision_threshold,
+        "threshold_training_metrics": threshold_training_metrics,
+        "base_models": full_base_models,
+        "fold_count": n_folds,
+        "training_row_count": len(train_rows),
+        "out_of_fold_only": True
+    }
+
+
+def predict_manual_stacking_ensemble(X_data, model):
+    if not X_data:
+        return [], []
+    if any(len(row) != len(model["feature_names"]) for row in X_data):
+        raise ValueError("Stacking prediction rows must match the fitted feature dimension.")
+    base_probability_map = predict_manual_stacking_base_probabilities(X_data, model)
+    meta_probabilities = []
+    for row_index in range(len(X_data)):
+        meta_features = [
+            base_probability_map[name][row_index]
+            for name in model["model_names"]
+        ]
+        meta_probabilities.append(sigmoid_fn(
+            model["meta_bias"]
+            + sum(
+                model["meta_weights"][feature_index] * meta_features[feature_index]
+                for feature_index in range(len(meta_features))
+            )
+        ))
+    predictions = [
+        1 if probability >= model["decision_threshold"] else 0
+        for probability in meta_probabilities
+    ]
+    return predictions, meta_probabilities
+
+
+def predict_manual_stacking_base_probabilities(X_data, model):
+    if not X_data:
+        return {name: [] for name in model["model_names"]}
+    if any(len(row) != len(model["feature_names"]) for row in X_data):
+        raise ValueError("Stacking base predictions must match the fitted feature dimension.")
+    return _stacking_base_probabilities(
+        X_data, model["feature_names"], model["base_models"]
+    )
+
+
+def build_training_holdout_benchmark(y_train, y_test, model_entries):
+    benchmark_rows = []
+    for model_name, train_predictions, test_predictions, test_probabilities in model_entries:
+        train_metrics = compute_classification_metrics(y_train, train_predictions)
+        test_metrics = compute_classification_metrics(y_test, test_predictions)
+        roc_result = compute_manual_roc_auc(y_test, test_probabilities)
+        benchmark_rows.append({
+            "model": model_name,
+            "train_accuracy": train_metrics["accuracy"],
+            "test_accuracy": test_metrics["accuracy"],
+            "generalization_gap": train_metrics["accuracy"] - test_metrics["accuracy"],
+            "precision": test_metrics["precision"],
+            "recall": test_metrics["recall"],
+            "f1_score": test_metrics["f1_score"],
+            "auc": roc_result["auc"],
+            "train_metrics": train_metrics,
+            "test_metrics": test_metrics
+        })
+    return benchmark_rows
 
 
 def run_full_pipeline(filepath="data/processed.cleveland.data"):
@@ -2687,6 +3156,91 @@ def run_full_pipeline(filepath="data/processed.cleveland.data"):
         "test_probabilities": bayesian_mlp_test_probabilities
     }
 
+    mlp_curve_train_rows, mlp_curve_validation_rows, mlp_curve_train_indices, mlp_curve_validation_indices = (
+        manual_stratified_split(train_rows, test_ratio=0.2, seed=314)
+    )
+    mlp_curve_X_train, mlp_curve_y_train = extract_xy(mlp_curve_train_rows, model_features)
+    mlp_curve_X_validation, mlp_curve_y_validation = extract_xy(
+        mlp_curve_validation_rows, model_features
+    )
+    plain_mlp_history_model = train_manual_mlp_with_history(
+        mlp_curve_X_train,
+        mlp_curve_y_train,
+        mlp_curve_X_validation,
+        mlp_curve_y_validation,
+        hidden_layers=[32, 16],
+        learning_rate=0.03,
+        batch_size=32,
+        epochs=100,
+        batch_normalization=False,
+        dropout_rate=0.0,
+        regularization=0.0,
+        seed=314
+    )
+    regularized_mlp_history_model = train_manual_mlp_with_history(
+        mlp_curve_X_train,
+        mlp_curve_y_train,
+        mlp_curve_X_validation,
+        mlp_curve_y_validation,
+        hidden_layers=[16],
+        learning_rate=0.03,
+        batch_size=32,
+        epochs=100,
+        batch_normalization=True,
+        dropout_rate=0.15,
+        regularization=0.0005,
+        seed=314
+    )
+    mlp_learning_curve_diagnostics = {
+        "Plain Unregularized MLP": {
+            "model": plain_mlp_history_model,
+            "training_loss": plain_mlp_history_model["training_loss_history"],
+            "validation_loss": plain_mlp_history_model["validation_loss_history"],
+            "best_validation_epoch": plain_mlp_history_model["best_validation_epoch"],
+            "best_validation_loss": plain_mlp_history_model["best_validation_loss"]
+        },
+        "Regularized MLP (BatchNorm + Dropout)": {
+            "model": regularized_mlp_history_model,
+            "training_loss": regularized_mlp_history_model["training_loss_history"],
+            "validation_loss": regularized_mlp_history_model["validation_loss_history"],
+            "best_validation_epoch": regularized_mlp_history_model["best_validation_epoch"],
+            "best_validation_loss": regularized_mlp_history_model["best_validation_loss"]
+        },
+        "training_indices": mlp_curve_train_indices,
+        "validation_indices": mlp_curve_validation_indices,
+        "holdout_indices_used": False
+    }
+
+    stacking_ensemble = train_manual_stacking_ensemble(
+        train_rows,
+        model_features,
+        n_folds=5,
+        seed=42,
+        fold_mlp_epochs=20,
+        final_mlp_epochs=55
+    )
+    stacking_train_predictions, stacking_train_probabilities = predict_manual_stacking_ensemble(
+        X_train, stacking_ensemble
+    )
+    stacking_test_predictions, stacking_test_probabilities = predict_manual_stacking_ensemble(
+        X_test, stacking_ensemble
+    )
+    stacking_train_metrics = compute_classification_metrics(y_train, stacking_train_predictions)
+    stacking_test_metrics = compute_classification_metrics(y_test, stacking_test_predictions)
+    stacking_test_roc = compute_manual_roc_auc(y_test, stacking_test_probabilities)
+    stacking_ensemble["train_metrics"] = stacking_train_metrics
+    stacking_ensemble["test_metrics"] = stacking_test_metrics
+    stacking_ensemble["test_auc"] = stacking_test_roc["auc"]
+    stacking_base_test_probabilities = predict_manual_stacking_base_probabilities(
+        X_test, stacking_ensemble
+    )
+    stacking_base_test_metrics = {}
+    for model_name, probabilities in stacking_base_test_probabilities.items():
+        predictions = [1 if probability >= 0.5 else 0 for probability in probabilities]
+        metrics = compute_classification_metrics(y_test, predictions)
+        metrics["auc"] = compute_manual_roc_auc(y_test, probabilities)["auc"]
+        stacking_base_test_metrics[model_name] = metrics
+
     tuned_dt_test_probabilities = [
         predict_tree_probability_row(tuned_dt, row)
         for row in test_rows
@@ -2743,6 +3297,214 @@ def run_full_pipeline(filepath="data/processed.cleveland.data"):
             "Random Forest": round(cv_records["Random Forest"]["acc"][-1], 2),
             "XGBoost": round(cv_records["XGBoost"]["acc"][-1], 2)
         })
+
+    tuned_dt_train_predictions = predict_tree_rows(tuned_dt, train_rows)
+    rf_train_predictions, rf_train_probabilities = predict_random_forest(rf_forest, train_rows)
+    rbf_train_predictions, _, rbf_train_probabilities = predict_manual_kernel_svm(
+        X_train, kernel_svm_models["rbf"]
+    )
+    knn_train_predictions, knn_train_vote_details = predict_manual_knn(
+        X_train, knn_kd_tree, knn_optimization["optimal_k"]
+    )
+    knn_train_probabilities = [
+        detail["positive_probability"] for detail in knn_train_vote_details
+    ]
+    benchmark_entries = [
+        ("Logistic Regression", lr_tr_p, lr_te_p, lr_te_prob),
+        ("Tuned CART Decision Tree", tuned_dt_train_predictions, tuned_dt_te_p, tuned_dt_test_probabilities),
+        ("Random Forest", rf_train_predictions, rf_te_p, rf_te_prob),
+        (
+            "Tuned XGBoost",
+            tuned_xgb_train_predictions,
+            tuned_xgb_test_predictions,
+            tuned_xgb_test_probabilities
+        ),
+        (
+            "RBF Kernel SVM",
+            rbf_train_predictions,
+            kernel_svm_test_predictions["rbf"],
+            kernel_svm_test_probabilities["rbf"]
+        ),
+        (
+            "Optimal KD-Tree k-NN",
+            knn_train_predictions,
+            knn_test_predictions,
+            knn_test_probabilities
+        ),
+        (
+            "Bayesian-Tuned Regularized MLP",
+            bayesian_mlp_train_predictions,
+            bayesian_mlp_test_predictions,
+            bayesian_mlp_test_probabilities
+        ),
+        (
+            "Out-of-Fold Stacking Meta-Ensemble",
+            stacking_train_predictions,
+            stacking_test_predictions,
+            stacking_test_probabilities
+        )
+    ]
+    deep_learning_classical_benchmark = build_training_holdout_benchmark(
+        y_train, y_test, benchmark_entries
+    )
+    individual_benchmark_rows = [
+        row for row in deep_learning_classical_benchmark
+        if row["model"] != "Out-of-Fold Stacking Meta-Ensemble"
+    ]
+    best_individual_by_metric = {
+        metric: max(individual_benchmark_rows, key=lambda row: row[metric])
+        for metric in ("test_accuracy", "f1_score", "auc")
+    }
+    best_stacking_base_by_metric = {}
+    for metric in ("test_accuracy", "f1_score", "auc"):
+        base_metric = "accuracy" if metric == "test_accuracy" else metric
+        best_base_model = max(
+            stacking_base_test_metrics,
+            key=lambda model_name: stacking_base_test_metrics[model_name][base_metric]
+        )
+        best_stacking_base_by_metric[metric] = {
+            "model": best_base_model,
+            "score": stacking_base_test_metrics[best_base_model][base_metric]
+        }
+    stacking_benchmark_row = next(
+        row for row in deep_learning_classical_benchmark
+        if row["model"] == "Out-of-Fold Stacking Meta-Ensemble"
+    )
+    stacking_benchmark_comparison = {
+        metric: {
+            "stacking_score": stacking_benchmark_row[metric],
+            "best_individual_model": best_stacking_base_by_metric[metric]["model"],
+            "best_individual_score": best_stacking_base_by_metric[metric]["score"],
+            "matches_or_exceeds_best": (
+                stacking_benchmark_row[metric] + 1e-12
+                >= best_stacking_base_by_metric[metric]["score"]
+            )
+        }
+        for metric in ("test_accuracy", "f1_score", "auc")
+    }
+
+    unpruned_tree = fit_decision_tree(
+        train_rows,
+        model_features,
+        max_depth=20,
+        min_samples_split=2,
+        criterion="gini"
+    )
+    unpruned_tree_train_predictions = predict_tree_rows(unpruned_tree, train_rows)
+    unpruned_tree_test_predictions = predict_tree_rows(unpruned_tree, test_rows)
+    unpruned_tree_train_metrics = compute_classification_metrics(
+        y_train, unpruned_tree_train_predictions
+    )
+    unpruned_tree_test_metrics = compute_classification_metrics(
+        y_test, unpruned_tree_test_predictions
+    )
+    fold_accuracy_stability = {
+        model_name: calc_std([
+            fold_metrics[model_name]["accuracy"] * 100
+            for fold_metrics in stacking_ensemble["fold_base_metrics"]
+        ])
+        for model_name in (
+            "Tuned CART Decision Tree",
+            "Random Forest",
+            "Regularized MLP"
+        )
+    }
+    overfitting_diagnostics = [
+        {
+            "model": "Unpruned CART Decision Tree",
+            "training_accuracy": unpruned_tree_train_metrics["accuracy"],
+            "evaluation_accuracy": unpruned_tree_test_metrics["accuracy"],
+            "evaluation_split": "Holdout test",
+            "generalization_gap": (
+                unpruned_tree_train_metrics["accuracy"] - unpruned_tree_test_metrics["accuracy"]
+            ),
+            "fold_accuracy_std": None
+        },
+        {
+            "model": "Plain Unregularized MLP",
+            "training_accuracy": compute_classification_metrics(
+                mlp_curve_y_train,
+                predict_manual_mlp(mlp_curve_X_train, plain_mlp_history_model)[0]
+            )["accuracy"],
+            "evaluation_accuracy": compute_classification_metrics(
+                mlp_curve_y_validation,
+                predict_manual_mlp(mlp_curve_X_validation, plain_mlp_history_model)[0]
+            )["accuracy"],
+            "evaluation_split": "Internal validation",
+            "generalization_gap": None,
+            "fold_accuracy_std": None
+        },
+        {
+            "model": "Random Forest",
+            "training_accuracy": rf_tr_m["accuracy"],
+            "evaluation_accuracy": rf_te_m["accuracy"],
+            "evaluation_split": "Holdout test",
+            "generalization_gap": rf_tr_m["accuracy"] - rf_te_m["accuracy"],
+            "fold_accuracy_std": fold_accuracy_stability["Random Forest"]
+        },
+        {
+            "model": "Bayesian-Tuned Regularized MLP",
+            "training_accuracy": bayesian_mlp_train_metrics["accuracy"],
+            "evaluation_accuracy": bayesian_mlp_test_metrics["accuracy"],
+            "evaluation_split": "Holdout test",
+            "generalization_gap": (
+                bayesian_mlp_train_metrics["accuracy"] - bayesian_mlp_test_metrics["accuracy"]
+            ),
+            "fold_accuracy_std": fold_accuracy_stability["Regularized MLP"]
+        }
+    ]
+    for diagnostic in overfitting_diagnostics:
+        if diagnostic["generalization_gap"] is None:
+            diagnostic["generalization_gap"] = (
+                diagnostic["training_accuracy"] - diagnostic["evaluation_accuracy"]
+            )
+
+    best_classical_accuracy = max(
+        row["test_accuracy"] for row in individual_benchmark_rows
+        if row["model"] != "Bayesian-Tuned Regularized MLP"
+    )
+    bayesian_mlp_benchmark_row = next(
+        row for row in deep_learning_classical_benchmark
+        if row["model"] == "Bayesian-Tuned Regularized MLP"
+    )
+    bayesian_mlp_parameter_count = sum(
+        (input_width + 1) * output_width
+        for input_width, output_width in zip(
+            [len(model_features)] + bayesian_mlp_model["hidden_layers"],
+            bayesian_mlp_model["hidden_layers"] + [1]
+        )
+    )
+    deep_learning_analysis = {
+        "raw_sample_count": len(raw_rows),
+        "training_sample_count": len(train_rows),
+        "bayesian_mlp_parameter_count": bayesian_mlp_parameter_count,
+        "training_samples_per_mlp_parameter": (
+            len(train_rows) / bayesian_mlp_parameter_count
+            if bayesian_mlp_parameter_count else 0.0
+        ),
+        "mlp_holdout_accuracy": bayesian_mlp_benchmark_row["test_accuracy"],
+        "best_classical_holdout_accuracy": best_classical_accuracy,
+        "mlp_generalization_gap": bayesian_mlp_benchmark_row["generalization_gap"],
+        "best_individual_by_metric": best_individual_by_metric,
+        "technical_analysis": (
+            "The dataset contains {} source records and {} training observations for a Bayesian-selected "
+            "MLP with {} trainable dense parameters ({:.3f} training observations per parameter). "
+            "Its holdout accuracy is {:.2f}% versus {:.2f}% for the strongest classical individual model; "
+            "its train-minus-test accuracy gap is {:.2f} percentage points. At this tabular sample size, "
+            "a flexible MLP can learn nonlinear interactions but has limited independent examples per "
+            "parameter, so the BatchNorm/dropout controls and validation-loss stopping signal matter. "
+            "Trees expose explicit thresholds, while ensembles and kernel models can represent nonlinear "
+            "structure with different variance and interpretability trade-offs."
+        ).format(
+            len(raw_rows),
+            len(train_rows),
+            bayesian_mlp_parameter_count,
+            len(train_rows) / bayesian_mlp_parameter_count if bayesian_mlp_parameter_count else 0.0,
+            bayesian_mlp_benchmark_row["test_accuracy"] * 100,
+            best_classical_accuracy * 100,
+            bayesian_mlp_benchmark_row["generalization_gap"] * 100
+        )
+    }
 
     return {
         "raw_rows": raw_rows,
@@ -2852,6 +3614,22 @@ def run_full_pipeline(filepath="data/processed.cleveland.data"):
         "bayesian_mlp_train_metrics": bayesian_mlp_train_metrics,
         "bayesian_mlp_test_metrics": bayesian_mlp_test_metrics,
         "bayesian_mlp_test_probabilities": bayesian_mlp_test_probabilities,
+        "mlp_learning_curve_diagnostics": mlp_learning_curve_diagnostics,
+        "stacking_ensemble": stacking_ensemble,
+        "stacking_train_predictions": stacking_train_predictions,
+        "stacking_test_predictions": stacking_test_predictions,
+        "stacking_test_probabilities": stacking_test_probabilities,
+        "stacking_train_metrics": stacking_train_metrics,
+        "stacking_test_metrics": stacking_test_metrics,
+        "stacking_test_roc": stacking_test_roc,
+        "stacking_base_test_probabilities": stacking_base_test_probabilities,
+        "stacking_base_test_metrics": stacking_base_test_metrics,
+        "stacking_benchmark_comparison": stacking_benchmark_comparison,
+        "deep_learning_classical_benchmark": deep_learning_classical_benchmark,
+        "overfitting_diagnostics": overfitting_diagnostics,
+        "deep_learning_analysis": deep_learning_analysis,
+        "unpruned_tree_train_metrics": unpruned_tree_train_metrics,
+        "unpruned_tree_test_metrics": unpruned_tree_test_metrics,
         "roc_model_scores": roc_model_scores,
         "roc_results": roc_results,
         "cv_records": cv_records,
@@ -2918,6 +3696,10 @@ def predict_single_patient(raw_input, state):
         [x_vec],
         state["bayesian_mlp_model"]
     )
+    stacking_preds, stacking_probabilities = predict_manual_stacking_ensemble(
+        [x_vec],
+        state["stacking_ensemble"]
+    )
 
     return {
         "risk_factor": enc["risk_factor"],
@@ -2942,5 +3724,7 @@ def predict_single_patient(raw_input, state):
         "optimal_knn_k": state["knn_optimal_k"],
         "optimal_knn_vote_details": knn_vote_details[0],
         "mlp_prob": mlp_probabilities[0],
-        "mlp_pred": mlp_preds[0]
+        "mlp_pred": mlp_preds[0],
+        "stacking_meta_ensemble_prob": stacking_probabilities[0],
+        "stacking_meta_ensemble_pred": stacking_preds[0]
     }

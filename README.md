@@ -81,6 +81,7 @@ All model implementations use Python data structures and explicit calculations:
 | **Polynomial & RBF Kernel SVM** | Dual soft-margin optimization with manual SMO-style alpha updates, hand-built polynomial/RBF Gram matrices, support-vector accounting, and ROC metrics. |
 | **KD-Tree k-NN** | Euclidean nearest-neighbor search with median splitting, bounding-hyperplane pruning, exact brute-force parity checks, and inverse-distance tie-breaking. |
 | **Regularized MLP (BatchNorm + Dropout)** | Configurable feed-forward network with mini-batch backpropagation, exact batch-normalization gradients, deterministic inverted dropout, and Bayesian-selected architecture and training settings. |
+| **Leakage-Free OOF Stacking Meta-Ensemble** | Six diverse base learners generate five-fold out-of-fold probabilities for an L2-regularized logistic meta-learner, then refit on the full training partition. |
 
 ### Tuning and validation
 
@@ -89,6 +90,9 @@ The validation suite includes:
 - Manual stratified five-fold grid search for Decision Tree settings.
 - **Elbow Method Optimization** for k-NN: five-fold stratified evaluation over candidate neighbor counts, holdout error reporting, and geometric knee selection with fold-variance tie-breaking.
 - **Gaussian-Process Bayesian Optimization**: a pure-Python RBF surrogate with partial-pivot Gaussian elimination and Expected Improvement searches 12 neural-network configurations against five-fold stratified validation.
+- **Epoch-Level Train/Validation Diagnostics**: record binary cross-entropy after every epoch for plain and regularized MLPs using an internal stratified training split, with the independent holdout reserved for final evaluation.
+- **Leakage-Free OOF Stacking**: create one held-out probability vector per training record from fold-isolated Logistic Regression, tuned CART, Random Forest, tuned XGBoost, RBF SVM, and regularized MLP models; fit the logistic meta-learner and calibrate its decision threshold using OOF training features only.
+- **DL vs. Classical Overfitting Benchmark**: compare training and holdout accuracy, generalization gaps, precision, recall, F1-score, and AUC-ROC, with fold stability and transparent notes about small-sample tabular generalization.
 - Deterministic LCG-based random search over XGBoost rounds, learning rate, depth, regularization, and split penalty. Candidate models are ranked by mean cross-validation accuracy and F1-score, then the selected configuration is retrained on the training split.
 - Manual accuracy, precision, recall, F1-score, and confusion-matrix calculations.
 - Manual ROC construction from descending score thresholds, trapezoidal AUC calculation, and Youden's `J = TPR - FPR` operating-threshold selection.
@@ -105,8 +109,8 @@ The threshold comparison makes the sensitivity and false-alarm trade-off explici
 
 The app has two workspace modes:
 
-- **Milestone Timeline Explorer** — browses the data preparation, diagnostic, visualization, model, tuning, and validation views, including kernel SVM comparisons, KD-Tree k-NN, elbow optimization, 2D decision boundaries, MLP diagnostics, and Bayesian architecture search.
-- **Live Clinical Risk Simulator** — accepts the Cleveland clinical attributes, applies the fitted preprocessing and scaling steps, and shows predictions from Logistic Regression, the tuned Decision Tree, Random Forest, XGBoost, Soft-Margin SVM, RBF Kernel SVM, elbow-selected k-NN, and the Bayesian-tuned regularized MLP. The simulator also displays the engineered risk factor, model probabilities or votes where available, a Decision Tree path, and SVM signed margins.
+- **Milestone Timeline Explorer** — browses the data preparation, diagnostic, visualization, model, tuning, and validation views, including kernel SVM comparisons, KD-Tree k-NN, elbow optimization, 2D decision boundaries, MLP diagnostics, Bayesian architecture search, epoch loss curves, and OOF stacking audits.
+- **Live Clinical Risk Simulator** — accepts the Cleveland clinical attributes, applies the fitted preprocessing and scaling steps, and presents the Out-of-Fold Stacking Meta-Ensemble as the flagship prediction alongside Logistic Regression, the tuned Decision Tree, Random Forest, XGBoost, Soft-Margin SVM, RBF Kernel SVM, elbow-selected k-NN, and the Bayesian-tuned regularized MLP. The simulator also displays the engineered risk factor, model probabilities or votes where available, a Decision Tree path, and SVM signed margins.
 
 This project is an educational and analytical demonstration, not a medical device. Its predictions are not a substitute for professional medical assessment.
 

@@ -1733,6 +1733,321 @@ if workspace_mode == "📅 Milestone Timeline Explorer":
                 "Gaussian-process expected improvement. Each observation uses five stratified folds."
             )
 
+    elif entry["date"] == "04 Dec 2026":
+        with tab1:
+            render_spatial_card(
+                "DL vs. Classical ML Overfitting Benchmark",
+                "Compare training fit, untouched holdout performance, generalization gaps, and ranking quality across the regularized neural network, classical learners, and the OOF stack."
+            )
+            benchmark_rows = state["deep_learning_classical_benchmark"]
+            benchmark_table = [
+                {
+                    "Model": result["model"],
+                    "Train accuracy": "{:.2f}%".format(result["train_accuracy"] * 100),
+                    "Holdout accuracy": "{:.2f}%".format(result["test_accuracy"] * 100),
+                    "Generalization gap": "{:.2f} pp".format(result["generalization_gap"] * 100),
+                    "Precision": "{:.2f}%".format(result["precision"] * 100),
+                    "Recall": "{:.2f}%".format(result["recall"] * 100),
+                    "F1-score": "{:.2f}%".format(result["f1_score"] * 100),
+                    "AUC-ROC": "{:.3f}".format(result["auc"])
+                }
+                for result in benchmark_rows
+            ]
+            st.dataframe(benchmark_table, hide_index=True)
+
+            benchmark_names = [result["model"] for result in benchmark_rows]
+            benchmark_figure, benchmark_axes = plt.subplots(1, 2, figsize=(15, 5))
+            benchmark_x = list(range(len(benchmark_rows)))
+            benchmark_axes[0].plot(
+                benchmark_x,
+                [result["train_accuracy"] * 100 for result in benchmark_rows],
+                marker="o",
+                linewidth=1.8,
+                color="#7C3AED",
+                label="Training accuracy"
+            )
+            benchmark_axes[0].plot(
+                benchmark_x,
+                [result["test_accuracy"] * 100 for result in benchmark_rows],
+                marker="s",
+                linewidth=1.8,
+                color="#0F766E",
+                label="Holdout accuracy"
+            )
+            benchmark_axes[0].set_xticks(benchmark_x)
+            benchmark_axes[0].set_xticklabels(benchmark_names, rotation=35, ha="right")
+            benchmark_axes[0].set_ylabel("Accuracy (%)")
+            benchmark_axes[0].set_title("Training Fit vs. Holdout Performance")
+            benchmark_axes[0].grid(axis="y", color="#DCE3E8", linewidth=0.7)
+            benchmark_axes[0].legend(frameon=False)
+            benchmark_axes[1].bar(
+                benchmark_x,
+                [result["generalization_gap"] * 100 for result in benchmark_rows],
+                color=[
+                    "#D64545" if result["generalization_gap"] > 0 else "#0F766E"
+                    for result in benchmark_rows
+                ],
+                edgecolor="#FFFFFF",
+                linewidth=0.7
+            )
+            benchmark_axes[1].axhline(0.0, color="#475569", linewidth=0.9)
+            benchmark_axes[1].set_xticks(benchmark_x)
+            benchmark_axes[1].set_xticklabels(benchmark_names, rotation=35, ha="right")
+            benchmark_axes[1].set_ylabel("Train − holdout accuracy (pp)")
+            benchmark_axes[1].set_title("Generalization Gap")
+            benchmark_axes[1].grid(axis="y", color="#DCE3E8", linewidth=0.7)
+            benchmark_figure.tight_layout()
+            st.pyplot(benchmark_figure)
+            st.info(state["deep_learning_analysis"]["technical_analysis"])
+
+            with st.container(border=True):
+                st.subheader("Overfitting and stability diagnostics")
+                overfitting_table = [
+                    {
+                        "Model": result["model"],
+                        "Evaluation split": result["evaluation_split"],
+                        "Train accuracy": "{:.2f}%".format(result["training_accuracy"] * 100),
+                        "Evaluation accuracy": "{:.2f}%".format(result["evaluation_accuracy"] * 100),
+                        "Generalization gap": "{:.2f} pp".format(result["generalization_gap"] * 100),
+                        "Fold accuracy std": (
+                            "—" if result["fold_accuracy_std"] is None
+                            else "{:.2f} pp".format(result["fold_accuracy_std"])
+                        )
+                    }
+                    for result in state["overfitting_diagnostics"]
+                ]
+                st.dataframe(overfitting_table, hide_index=True)
+                st.caption(
+                    "The plain MLP is evaluated on an internal stratified validation split; the holdout test set "
+                    "is kept separate. Fold standard deviation is reported in percentage points."
+                )
+
+        with tab2:
+            render_spatial_card(
+                "Interactive Epoch Train/Val Loss Curve Explorer",
+                "Inspect epoch-level binary cross-entropy, validation-loss stopping points, and the train/validation loss gap for plain and regularized MLP training."
+            )
+            curve_diagnostics = state["mlp_learning_curve_diagnostics"]
+            curve_names = [
+                "Plain Unregularized MLP",
+                "Regularized MLP (BatchNorm + Dropout)"
+            ]
+            selected_curve_name = st.selectbox(
+                "MLP training configuration",
+                curve_names,
+                key="mlp_loss_curve_model"
+            )
+            selected_curve = curve_diagnostics[selected_curve_name]
+            epoch_count = len(selected_curve["training_loss"])
+            visible_epoch = st.slider(
+                "Visible training epochs",
+                min_value=1,
+                max_value=epoch_count,
+                value=epoch_count,
+                key="mlp_loss_curve_epoch_limit"
+            )
+            epoch_numbers = list(range(1, visible_epoch + 1))
+            training_losses = selected_curve["training_loss"][:visible_epoch]
+            validation_losses = selected_curve["validation_loss"][:visible_epoch]
+            best_epoch = selected_curve["best_validation_epoch"]
+            best_loss = selected_curve["best_validation_loss"]
+
+            curve_metrics = st.columns(4)
+            curve_metrics[0].metric("Best validation epoch", str(best_epoch))
+            curve_metrics[1].metric("Minimum validation BCE", "{:.4f}".format(best_loss))
+            curve_metrics[2].metric("Visible training BCE", "{:.4f}".format(training_losses[-1]))
+            curve_metrics[3].metric("Visible validation BCE", "{:.4f}".format(validation_losses[-1]))
+
+            curve_figure, curve_axes = plt.subplots(1, 2, figsize=(13, 4.8))
+            curve_axes[0].plot(
+                epoch_numbers,
+                training_losses,
+                color="#2676A5",
+                linewidth=1.9
+            )
+            curve_axes[0].plot(
+                epoch_numbers,
+                validation_losses,
+                color="#D64545",
+                linewidth=1.9
+            )
+            curve_axes[0].fill_between(
+                epoch_numbers,
+                training_losses,
+                validation_losses,
+                color="#8BB7D6",
+                alpha=0.2
+            )
+            if best_epoch <= visible_epoch:
+                curve_axes[0].axvline(
+                    best_epoch,
+                    color="#0F766E",
+                    linestyle="--",
+                    linewidth=1.4
+                )
+                curve_axes[0].annotate(
+                    "Minimum validation loss",
+                    (best_epoch, best_loss),
+                    xytext=(8, 12),
+                    textcoords="offset points",
+                    color="#0F766E",
+                    fontsize=8
+                )
+            curve_axes[0].set_title("Epoch-Level Binary Cross-Entropy")
+            curve_axes[0].set_xlabel("Epoch")
+            curve_axes[0].set_ylabel("Binary cross-entropy")
+            curve_axes[0].grid(color="#DCE3E8", linewidth=0.7)
+            curve_axes[0].legend(
+                handles=[
+                    Line2D([0], [0], color="#2676A5", linewidth=1.9, label="Training BCE"),
+                    Line2D([0], [0], color="#D64545", linewidth=1.9, label="Validation BCE"),
+                    Line2D([0], [0], color="#0F766E", linestyle="--", label="Best validation epoch")
+                ],
+                frameon=False
+            )
+
+            loss_gaps = [
+                validation_loss - training_loss
+                for training_loss, validation_loss in zip(training_losses, validation_losses)
+            ]
+            curve_axes[1].plot(
+                epoch_numbers,
+                loss_gaps,
+                color="#7C3AED",
+                linewidth=1.9
+            )
+            curve_axes[1].fill_between(
+                epoch_numbers,
+                loss_gaps,
+                0.0,
+                color="#B8A0E8",
+                alpha=0.24
+            )
+            curve_axes[1].axhline(0.0, color="#475569", linewidth=0.9)
+            curve_axes[1].set_title("Validation − Training Loss Gap")
+            curve_axes[1].set_xlabel("Epoch")
+            curve_axes[1].set_ylabel("BCE difference")
+            curve_axes[1].grid(color="#DCE3E8", linewidth=0.7)
+            curve_figure.tight_layout()
+            st.pyplot(curve_figure)
+            st.caption(
+                "Curves use an internal stratified split of the training rows. The independent holdout set is "
+                "not used for epoch selection or validation-loss calculations."
+            )
+
+            comparison_rows = [
+                {
+                    "Configuration": name,
+                    "Best validation epoch": diagnostics["best_validation_epoch"],
+                    "Best validation BCE": "{:.4f}".format(diagnostics["best_validation_loss"]),
+                    "Final training BCE": "{:.4f}".format(diagnostics["training_loss"][-1]),
+                    "Final validation BCE": "{:.4f}".format(diagnostics["validation_loss"][-1])
+                }
+                for name, diagnostics in curve_diagnostics.items()
+                if name in curve_names
+            ]
+            st.dataframe(comparison_rows, hide_index=True)
+
+        with tab3:
+            render_spatial_card(
+                "Leakage-Free OOF Stacking Meta-Learner Diagnostics",
+                "Inspect six base-model contributions, fold isolation audits, out-of-fold coverage, and holdout comparison without fitting the meta-learner on in-fold predictions."
+            )
+            stacking = state["stacking_ensemble"]
+            fold_rows = [
+                {
+                    "Fold": audit["fold"],
+                    "Base-model training rows": audit["training_rows"],
+                    "OOF validation rows": audit["validation_rows"],
+                    "Train/validation overlap": audit["train_validation_overlap"]
+                }
+                for audit in stacking["fold_audit"]
+            ]
+            st.dataframe(fold_rows, hide_index=True)
+            oof_count = len(stacking["oof_fold_index"])
+            all_oof_assigned = all(index is not None for index in stacking["oof_fold_index"])
+            if stacking["out_of_fold_only"] and all_oof_assigned and all(
+                row["Train/validation overlap"] == 0 for row in fold_rows
+            ):
+                st.success(
+                    "Leakage audit passed: all {} training rows have one OOF prediction and every fold has zero overlap.".format(
+                        oof_count
+                    )
+                )
+            else:
+                st.error("The OOF stacking fold audit found incomplete coverage or training/validation overlap.")
+            threshold_columns = st.columns(2)
+            threshold_columns[0].metric(
+                "OOF-selected decision threshold",
+                "{:.3f}".format(stacking["decision_threshold"])
+            )
+            threshold_columns[1].metric(
+                "OOF threshold-tuning F1",
+                "{:.2f}%".format(stacking["threshold_training_metrics"]["f1_score"] * 100)
+            )
+
+            meta_weights = stacking["meta_weights"]
+            meta_names = stacking["model_names"]
+            weight_table = [
+                {
+                    "Base learner": name,
+                    "Meta-learner weight": "{:.5f}".format(weight)
+                }
+                for name, weight in zip(meta_names, meta_weights)
+            ]
+            st.dataframe(weight_table, hide_index=True)
+            weight_figure, weight_axis = plt.subplots(figsize=(9.5, 4.6))
+            weight_axis.bar(
+                meta_names,
+                meta_weights,
+                color=["#2676A5" if weight >= 0 else "#D64545" for weight in meta_weights],
+                edgecolor="#FFFFFF",
+                linewidth=0.7
+            )
+            weight_axis.axhline(0.0, color="#475569", linewidth=0.9)
+            weight_axis.set_ylabel("L2-regularized logistic weight")
+            weight_axis.set_title("Learned OOF Meta-Learner Contributions")
+            weight_axis.tick_params(axis="x", rotation=30)
+            weight_axis.grid(axis="y", color="#DCE3E8", linewidth=0.7)
+            weight_figure.tight_layout()
+            st.pyplot(weight_figure)
+            st.caption(
+                "Weights describe contribution conditional on the other base probabilities; they are not causal "
+                "importance scores. Final base learners are refit on the complete training partition."
+            )
+
+            base_performance_rows = [
+                {
+                    "Base learner": model_name,
+                    "Holdout accuracy": "{:.2f}%".format(metrics["accuracy"] * 100),
+                    "Holdout F1-score": "{:.2f}%".format(metrics["f1_score"] * 100),
+                    "Holdout AUC-ROC": "{:.3f}".format(metrics["auc"])
+                }
+                for model_name, metrics in state["stacking_base_test_metrics"].items()
+            ]
+            st.markdown("**Holdout performance of the six base learners:**")
+            st.dataframe(base_performance_rows, hide_index=True)
+
+            stacking_checks = state["stacking_benchmark_comparison"]
+            stacking_check_rows = [
+                {
+                    "Metric": metric.replace("_", " ").title(),
+                    "Stacking holdout score": "{:.3f}".format(result["stacking_score"]),
+                    "Best base learner": result["best_individual_model"],
+                    "Best base score": "{:.3f}".format(result["best_individual_score"]),
+                    "Matches or exceeds": "Yes" if result["matches_or_exceeds_best"] else "No"
+                }
+                for metric, result in stacking_checks.items()
+            ]
+            st.dataframe(stacking_check_rows, hide_index=True)
+            if all(result["matches_or_exceeds_best"] for result in stacking_checks.values()):
+                st.success("The stack matches or exceeds the best base learner's holdout score for accuracy, F1, and AUC.")
+            else:
+                st.warning(
+                    "The comparison reports measured holdout outcomes; the held-out test set is not used to tune "
+                    "the ensemble, so matching the best individual on every metric is not guaranteed."
+                )
+
 # ---------------------------------------------------------------------------
 # MODE 2: LIVE CLINICAL RISK SIMULATOR (ALL MODELS IN REAL TIME)
 # ---------------------------------------------------------------------------
@@ -1770,6 +2085,18 @@ else:
         "oldpeak": float(oldpeak), "slope": float(slope), "ca": float(ca), "thal": float(thal)
     }
     res = eng.predict_single_patient(patient_payload, state)
+
+    with st.container(border=True):
+        st.subheader("Flagship · Out-of-Fold Stacking Meta-Ensemble")
+        st.metric(
+            "Stacking Meta-Ensemble prediction",
+            "Heart Disease" if res["stacking_meta_ensemble_pred"] == 1 else "No Disease",
+            "Probability: {:.1f}%".format(res["stacking_meta_ensemble_prob"] * 100)
+        )
+        st.caption(
+            "The meta-learner was trained on leakage-free out-of-fold probabilities; its base learners are "
+            "refit on the complete training partition for this patient-level prediction."
+        )
 
     st.markdown("### 🧬 Real-Time Multi-Model Consensus")
     m1, m2, m3 = st.columns(3)
